@@ -1,0 +1,306 @@
+import os
+from typing import List, Tuple
+import openpyxl
+from openpyxl.styles import Font, PatternFill, Alignment
+from pdf_parser import ShipmentRecord
+
+EXCEL_HEADERS = [
+    "ТК",
+    "Файл PDF",
+    "Дата акта",
+    "№ строки",
+    "Внутренний номер ТК",
+    "Наш номер заказа",
+    "ШК Заказчика",
+    "Вес (кг)",
+    "Объявленная ценность",
+    "Кол. мест",
+    "Дата заказа",
+    "Налож. платеж",
+]
+
+
+def save_records_to_excel(records: List[ShipmentRecord], output_path: str) -> None:
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Все отправления"
+
+    header_fill = PatternFill(start_color="1F4E78", end_color="1F4E78", fill_type="solid")
+    header_font = Font(color="FFFFFF", bold=True)
+
+    ws.append(EXCEL_HEADERS)
+    for col_idx in range(1, len(EXCEL_HEADERS) + 1):
+        cell = ws.cell(row=1, column=col_idx)
+        cell.fill = header_fill
+        cell.font = header_font
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+
+    for idx, rec in enumerate(records, start=1):
+        ws.append([
+            rec.tk,
+            rec.source_file,
+            rec.act_date,
+            idx,
+            rec.tk_code,
+            rec.our_code,
+            rec.customer_barcode,
+            rec.weight,
+            rec.declared_value,
+            rec.places,
+            rec.order_date,
+            rec.cod_amount,
+        ])
+
+    ws.freeze_panes = "A2"
+    ws.auto_filter.ref = f"A1:L{max(1, len(records) + 1)}"
+
+    for col in ws.columns:
+        max_len = 0
+        col_letter = col[0].column_letter
+        for cell in col:
+            val = str(cell.value or "")
+            if len(val) > max_len:
+                max_len = len(val)
+        ws.column_dimensions[col_letter].width = min(max(max_len + 3, 12), 45)
+
+    os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
+    wb.save(output_path)
+
+
+def load_records_from_excel(excel_path: str) -> List[ShipmentRecord]:
+    wb = openpyxl.load_workbook(excel_path, read_only=True, data_only=True)
+    ws = wb.active
+    records: List[ShipmentRecord] = []
+    rows = ws.iter_rows(values_only=True)
+    header = next(rows, None)
+    if not header:
+        return records
+
+    for row in rows:
+        vals = [str(v).strip() if v is not None else "" for v in row]
+        if len(vals) < 6:
+            continue
+        vals += [""] * (12 - len(vals))
+        records.append(ShipmentRecord(
+            tk=vals[0],
+            source_file=vals[1],
+            act_date=vals[2],
+            row_num=vals[3],
+            tk_code=vals[4],
+            our_code=vals[5],
+            customer_barcode=vals[6],
+            weight=vals[7],
+            declared_value=vals[8],
+            places=vals[9],
+            order_date=vals[10],
+            cod_amount=vals[11],
+        ))
+    wb.close()
+    return records
+
+
+def search_in_archive(archive_dir: str, query_code: str, partial: bool = True) -> List[Tuple[str, int, ShipmentRecord]]:
+    """Ищет код во всех .xlsx файлах в папке archive_dir. Возвращает [(имя_файла, №_строки_в_файле, ShipmentRecord)]."""
+    matches: List[Tuple[str, int, ShipmentRecord]] = []
+    if not os.path.isdir(archive_dir):
+        return matches
+
+    q = query_code.strip().upper()
+    if q.startswith("[CDK]"):
+        q = q[5:].strip()
+    if not q:
+        return matches
+
+    files = sorted(
+        (f for f in os.listdir(archive_dir) if f.lower().endswith(".xlsx") and not f.startswith("~$")),
+        reverse=True,
+    )
+    for fname in files:
+        fpath = os.path.join(archive_dir, fname)
+        try:
+            recs = load_records_from_excel(fpath)
+        except Exception:
+            continue
+        for idx, rec in enumerate(recs, start=1):
+            fields = [rec.tk_code.upper(), rec.our_code.upper(), rec.customer_barcode.upper()]
+            if partial:
+                hit = any(q in f for f in fields if f)
+            else:
+                hit = any(q == f for f in fields if f)
+            if hit:
+                matches.append((fname, idx, rec))
+    return matches
+
+
+def export_scan_log_to_excel(log_rows: List[dict], output_path: str) -> None:
+    """Выгружает журнал сканирования со всеми полями в Excel."""
+    headers = [
+        "Время",
+        "Отсканирован ШК",
+        "Режим поиска",
+        "Результат",
+        "ТК",
+        "Наш номер заказа",
+        "Внутренний номер ТК",
+        "ШК Заказчика",
+        "№ строки в датасете",
+        "Файл / Источник",
+        "Дата акта",
+        "Вес (кг)",
+        "Объявленная ценность",
+        "Кол. мест",
+        "Дата заказа",
+        "Налож. платеж",
+    ]
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Журнал сканирования"
+
+    header_fill = PatternFill(start_color="1F4E78", end_color="1F4E78", fill_type="solid")
+    header_font = Font(color="FFFFFF", bold=True)
+
+    ws.append(headers)
+    for col_idx in range(1, len(headers) + 1):
+        cell = ws.cell(row=1, column=col_idx)
+        cell.fill = header_fill
+        cell.font = header_font
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+
+    for row in log_rows:
+        rec: ShipmentRecord = row.get("record")
+        ws.append([
+            row.get("time", ""),
+            row.get("scanned", ""),
+            row.get("mode", ""),
+            row.get("status", ""),
+            rec.tk if rec else "-",
+            rec.our_code if rec else "-",
+            rec.tk_code if rec else "-",
+            rec.customer_barcode if rec else "",
+            row.get("dataset_row", "-"),
+            row.get("source", "-"),
+            rec.act_date if rec else "",
+            rec.weight if rec else "",
+            rec.declared_value if rec else "",
+            rec.places if rec else "",
+            rec.order_date if rec else "",
+            rec.cod_amount if rec else "",
+        ])
+
+    ws.freeze_panes = "A2"
+    ws.auto_filter.ref = f"A1:P{max(1, len(log_rows) + 1)}"
+
+    for col in ws.columns:
+        max_len = 0
+        col_letter = col[0].column_letter
+        for cell in col:
+            val = str(cell.value or "")
+            if len(val) > max_len:
+                max_len = len(val)
+        ws.column_dimensions[col_letter].width = min(max(max_len + 3, 12), 45)
+
+    os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
+    wb.save(output_path)
+
+
+def export_final_reconciliation(
+    records: List[ShipmentRecord],
+    scan_log: List[dict],
+    output_path: str,
+) -> None:
+    """Создает итоговый файл сверки: Лист 1 'Сверка с датасетом', Лист 2 'Отсканированное'."""
+    scanned_by_row: dict = {}
+    for entry in scan_log:
+        if entry.get("status") == "НАЙДЕНО":
+            r_idx = entry.get("dataset_row")
+            if isinstance(r_idx, int) and r_idx not in scanned_by_row:
+                scanned_by_row[r_idx] = entry.get("time", "")
+
+    wb = openpyxl.Workbook()
+    header_fill = PatternFill(start_color="1F4E78", end_color="1F4E78", fill_type="solid")
+    header_font = Font(color="FFFFFF", bold=True)
+    found_fill = PatternFill(start_color="D4EDDA", end_color="D4EDDA", fill_type="solid")
+    missing_fill = PatternFill(start_color="F8D7DA", end_color="F8D7DA", fill_type="solid")
+
+    # Лист 1: Сверка с датасетом
+    ws1 = wb.active
+    ws1.title = "Сверка с датасетом"
+    headers1 = EXCEL_HEADERS + ["Статус сверки", "Время сканирования"]
+    ws1.append(headers1)
+    for col_idx in range(1, len(headers1) + 1):
+        cell = ws1.cell(row=1, column=col_idx)
+        cell.fill = header_fill
+        cell.font = header_font
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+
+    for idx, rec in enumerate(records, start=1):
+        scan_time = scanned_by_row.get(idx, "")
+        status_text = "НАЙДЕНО" if idx in scanned_by_row else "НЕ НАЙДЕНО"
+        ws1.append([
+            rec.tk,
+            rec.source_file,
+            rec.act_date,
+            idx,
+            rec.tk_code,
+            rec.our_code,
+            rec.customer_barcode,
+            rec.weight,
+            rec.declared_value,
+            rec.places,
+            rec.order_date,
+            rec.cod_amount,
+            status_text,
+            scan_time,
+        ])
+        status_cell = ws1.cell(row=idx + 1, column=len(EXCEL_HEADERS) + 1)
+        status_cell.fill = found_fill if idx in scanned_by_row else missing_fill
+        status_cell.alignment = Alignment(horizontal="center")
+
+    ws1.freeze_panes = "A2"
+    ws1.auto_filter.ref = f"A1:N{max(1, len(records) + 1)}"
+    for col in ws1.columns:
+        max_len = max((len(str(c.value or "")) for c in col), default=10)
+        ws1.column_dimensions[col[0].column_letter].width = min(max(max_len + 3, 12), 45)
+
+    # Лист 2: Отсканированное
+    ws2 = wb.create_sheet(title="Отсканированное")
+    headers2 = [
+        "Время",
+        "Отсканирован ШК",
+        "Режим поиска",
+        "Результат",
+        "ТК",
+        "Наш номер заказа",
+        "Внутренний номер ТК",
+        "№ строки в датасете",
+        "Файл / Источник",
+    ]
+    ws2.append(headers2)
+    for col_idx in range(1, len(headers2) + 1):
+        cell = ws2.cell(row=1, column=col_idx)
+        cell.fill = header_fill
+        cell.font = header_font
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+
+    for entry in scan_log:
+        rec: ShipmentRecord = entry.get("record")
+        ws2.append([
+            entry.get("time", ""),
+            entry.get("scanned", ""),
+            entry.get("mode", ""),
+            entry.get("status", ""),
+            rec.tk if rec else "-",
+            rec.our_code if rec else "-",
+            rec.tk_code if rec else "-",
+            entry.get("dataset_row", "-"),
+            entry.get("source", "-"),
+        ])
+
+    ws2.freeze_panes = "A2"
+    ws2.auto_filter.ref = f"A1:I{max(1, len(scan_log) + 1)}"
+    for col in ws2.columns:
+        max_len = max((len(str(c.value or "")) for c in col), default=10)
+        ws2.column_dimensions[col[0].column_letter].width = min(max(max_len + 3, 12), 45)
+
+    os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
+    wb.save(output_path)
