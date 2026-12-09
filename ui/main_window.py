@@ -168,7 +168,7 @@ class TkScannerWindow:
         self.search_mode_var.set(ui.get("search_mode", "partial"))
         self.search_archive_var.set(bool(ui.get("search_archive", False)))
         self.show_closed_var.set(bool(ui.get("show_closed", False)))
-        active_tab = ui.get("active_tab", "log")
+        active_tab = ui.get("active_tab", "reverse")
         if active_tab in ("log", "reverse", "files"):
             self.workspace.tabs.select(active_tab, trigger=True)
 

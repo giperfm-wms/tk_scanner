@@ -146,7 +146,7 @@ class WorkspacePanel(tk.Frame):
                 ("files", "Файлы акта (0)"),
             ],
             on_change=self._switch_tab,
-            initial="log",
+            initial="reverse",
         )
         self.tabs.grid(row=0, column=0, sticky="w")
 
@@ -177,7 +177,7 @@ class WorkspacePanel(tk.Frame):
         self._frame_log.grid(row=0, column=0, sticky="nsew")
         self._frame_reverse.grid(row=0, column=0, sticky="nsew")
         self._frame_files.grid(row=0, column=0, sticky="nsew")
-        self._frame_log.tkraise()
+        self._frame_reverse.tkraise()
 
         # === 3. Нижняя карточка: Прогресс и итоговая сверка ===
         final_card = CardFrame(self, theme, padding=(14, 10))
