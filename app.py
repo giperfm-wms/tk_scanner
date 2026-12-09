@@ -17,6 +17,7 @@ from excel_io import (
     search_in_archive,
 )
 from scanner_com import ComScanner, list_available_ports
+from sessions import ReconciliationSession, SessionManager, format_short_dt
 
 
 def get_app_dir() -> str:
@@ -44,6 +45,9 @@ class TkScannerApp:
         self.app_dir = get_app_dir()
         self.archive_dir = os.path.join(self.app_dir, "archive")
         os.makedirs(self.archive_dir, exist_ok=True)
+        self.session_mgr = SessionManager(os.path.join(self.app_dir, "sessions"))
+        self.current_session: Optional[ReconciliationSession] = None
+        self.show_closed_var = tk.BooleanVar(value=False)
 
         self.records: List[ShipmentRecord] = []
         self.current_dataset_path: Optional[str] = None
@@ -70,6 +74,7 @@ class TkScannerApp:
         self._configure_style()
         self._build_ui()
         self._refresh_ports(auto_connect=True)
+        self._restore_sessions()
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
     def _configure_style(self) -> None:
@@ -112,6 +117,36 @@ class TkScannerApp:
             text="Тест сканера (показывать вывод без записи в журнал)",
             variable=self.test_mode,
         ).pack(side="right", padx=8)
+
+        # --- Сверки (сессии) ---
+        frm_sess = ttk.LabelFrame(self.root, text="Сверки (сохраняются автоматически)")
+        frm_sess.pack(fill="x", **pad)
+        frm_sess_btns = ttk.Frame(frm_sess)
+        frm_sess_btns.pack(fill="x", padx=6, pady=4)
+        ttk.Button(frm_sess_btns, text="Продолжить выбранную", style="Accent.TButton", command=self._switch_to_selected_session).pack(side="left", padx=4)
+        ttk.Button(frm_sess_btns, text="Закрыть сверку", command=self._close_selected_session).pack(side="left", padx=4)
+        ttk.Button(frm_sess_btns, text="Переоткрыть", command=self._reopen_selected_session).pack(side="left", padx=4)
+        ttk.Button(frm_sess_btns, text="Удалить", command=self._delete_selected_session).pack(side="left", padx=4)
+        ttk.Checkbutton(frm_sess_btns, text="Показывать закрытые", variable=self.show_closed_var, command=self._refresh_sessions_view).pack(side="right", padx=6)
+
+        cols_sess = ("active", "name", "tk", "date", "progress", "status", "updated")
+        self.tree_sessions = ttk.Treeview(frm_sess, columns=cols_sess, show="headings", height=4)
+        for col, title, width, anchor in (
+            ("active", "", 30, "center"),
+            ("name", "Сверка", 300, "w"),
+            ("tk", "ТК", 100, "center"),
+            ("date", "Дата акта", 100, "center"),
+            ("progress", "Отсканировано", 120, "center"),
+            ("status", "Статус", 140, "center"),
+            ("updated", "Изменена", 110, "center"),
+        ):
+            self.tree_sessions.heading(col, text=title)
+            self.tree_sessions.column(col, width=width, anchor=anchor)
+        self.tree_sessions.tag_configure("current", background="#E3F2FD", font=("Segoe UI", 9, "bold"))
+        self.tree_sessions.tag_configure("closed", foreground="#9E9E9E")
+        self.tree_sessions.tag_configure("done", foreground="#1B5E20")
+        self.tree_sessions.pack(fill="x", padx=6, pady=(2, 6))
+        self.tree_sessions.bind("<Double-1>", lambda _e: self._switch_to_selected_session())
 
         # --- 2. Загрузка PDF и Excel ---
         frm_data = ttk.LabelFrame(self.root, text="2. Акты ТК (PDF) и датасет (Excel)")
@@ -418,7 +453,6 @@ class TkScannerApp:
         self.index_tk.clear()
         self.index_our.clear()
         self.index_cust.clear()
-        self.dalli_scanned_places.clear()
         for idx, r in enumerate(self.records, start=1):
             if r.tk_code:
                 self.index_tk.setdefault(r.tk_code.upper(), []).append((idx, r))
@@ -455,36 +489,38 @@ class TkScannerApp:
         if not paths:
             return
 
-        for item in self.tree_files.get_children():
-            self.tree_files.delete(item)
-        self.file_paths_by_iid.clear()
-
-        new_records: List[ShipmentRecord] = []
+        # Файлы, которые уже открыты в незакрытых сверках, — предлагаем продолжить
+        new_paths: List[str] = []
         for p in paths:
-            res: FileParseResult = parse_pdf_file(p)
-            status = "OK" if not res.error else f"Ошибка: {res.error}"
-            iid = self.tree_files.insert("", "end", values=(
-                res.file_name,
-                res.tk,
-                res.act_date or "-",
-                res.unique_tk_codes,
-                len(res.records),
-                status,
-            ))
-            self.file_paths_by_iid[iid] = p
-            new_records.extend(res.records)
+            existing = self.session_mgr.find_active_by_file_path(p)
+            if existing:
+                if messagebox.askyesno(
+                    "Сверка уже начата",
+                    f"Файл «{os.path.basename(p)}» уже есть в незакрытой сверке\n«{existing.name}».\n\n"
+                    "Продолжить эту сверку? (Нет — создать новую сверку с нуля)",
+                ):
+                    self._activate_session(existing)
+                    continue
+            new_paths.append(p)
+        if not new_paths:
+            return
 
-        self.records = new_records
-        self._rebuild_index()
+        results: List[FileParseResult] = [parse_pdf_file(p) for p in new_paths]
+        all_records: List[ShipmentRecord] = []
+        for res in results:
+            all_records.extend(res.records)
 
-        if self.records:
+        archive_path: Optional[str] = None
+        if all_records:
             stamp = datetime.datetime.now().strftime("%Y-%m-%d_%H%M%S")
             archive_path = os.path.join(self.archive_dir, f"acts_{stamp}.xlsx")
             try:
-                save_records_to_excel(self.records, archive_path)
-                self.current_dataset_path = archive_path
+                save_records_to_excel(all_records, archive_path)
             except Exception:
-                pass
+                archive_path = None
+
+        sess = self.session_mgr.create_session_from_parse_results(results, dataset_excel_path=archive_path)
+        self._activate_session(sess)
 
     def _open_selected_pdf(self) -> None:
         sel = self.tree_files.selection()
@@ -537,20 +573,8 @@ class TkScannerApp:
             messagebox.showerror("Ошибка чтения Excel", str(exc))
             return
 
-        for item in self.tree_files.get_children():
-            self.tree_files.delete(item)
-        self.file_paths_by_iid.clear()
-        self.tree_files.insert("", "end", values=(
-            os.path.basename(path),
-            "Из Excel",
-            "-",
-            len({r.tk_code for r in recs if r.tk_code}),
-            len(recs),
-            "Загружено из Excel",
-        ))
-        self.records = recs
-        self.current_dataset_path = path
-        self._rebuild_index()
+        sess = self.session_mgr.create_session_from_excel(path, recs)
+        self._activate_session(sess)
 
     # --- Scanning & Lookup ---
     def _on_manual_submit(self) -> None:
@@ -676,6 +700,19 @@ class TkScannerApp:
             )
             return
 
+        if self.current_session is None:
+            self._set_banner("Нет открытой сверки. Загрузите PDF или выберите сверку из списка.", "#F8D7DA", "#721C24")
+            return
+        if self.current_session.is_closed:
+            self._set_banner("Сверка закрыта. Нажмите «Переоткрыть», чтобы продолжить сканирование.", "#FFF3CD", "#856404")
+            return
+
+        try:
+            self._process_scan(code)
+        finally:
+            self._persist_current()
+
+    def _process_scan(self, code: str) -> None:
         now_str = datetime.datetime.now().strftime("%H:%M:%S")
         partial = self.search_mode_var.get() == "partial"
         mode_label = "По части" if partial else "Целый"
@@ -798,7 +835,151 @@ class TkScannerApp:
         except Exception as exc:
             messagebox.showerror("Ошибка выгрузки", str(exc))
 
+    # --- Сессии сверки ---
+    def _restore_sessions(self) -> None:
+        self.session_mgr.load_all()
+        ui = self.session_mgr.ui_state
+        self.search_mode_var.set(ui.get("search_mode", "partial"))
+        self.search_archive_var.set(bool(ui.get("search_archive", False)))
+        self.reverse_view_var.set(bool(ui.get("reverse_view", False)))
+        sess = self.session_mgr.get_active_session()
+        if sess:
+            self._activate_session(sess)
+            found, total = sess.get_progress()
+            self._set_banner(
+                f"Восстановлена сверка «{sess.name}»: отсканировано {found} из {total}. Можно продолжать.",
+                "#D1ECF1", "#0C5460",
+            )
+        else:
+            self._refresh_sessions_view()
+
+    def _activate_session(self, sess: Optional[ReconciliationSession]) -> None:
+        if self.current_session is not None and self.current_session is not sess:
+            self._persist_current()
+        self.current_session = sess
+        if sess is not None:
+            self.session_mgr.set_active_session(sess.session_id)
+            self.records = sess.records
+            self.scan_log = sess.scan_log
+            self.dalli_scanned_places = sess.dalli_scanned_places
+            self.current_dataset_path = sess.dataset_excel_path
+        else:
+            self.records, self.scan_log, self.dalli_scanned_places = [], [], {}
+            self.current_dataset_path = None
+
+        for item in self.tree_files.get_children():
+            self.tree_files.delete(item)
+        self.file_paths_by_iid.clear()
+        if sess is not None:
+            for sf in sess.source_files:
+                status = "OK" if not sf.error else f"Ошибка: {sf.error}"
+                if sf.file_path and not os.path.exists(sf.file_path):
+                    status += " (исходный файл не найден)"
+                iid = self.tree_files.insert("", "end", values=(
+                    sf.file_name, sf.tk, sf.act_date or "-", sf.unique_tk_codes, sf.row_count, status,
+                ))
+                self.file_paths_by_iid[iid] = sf.file_path
+
+        self._rebuild_index()
+        self._refresh_sessions_view()
+        if sess is not None:
+            self._set_banner(f"Текущая сверка: «{sess.name}» ({sess.get_status_label()})", "#E9ECEF", "#212529")
+
+    def _persist_current(self) -> None:
+        if self.current_session is not None:
+            try:
+                self.session_mgr.save_session(self.current_session)
+            except Exception as exc:
+                self._set_banner(f"Ошибка автосохранения: {exc}", "#F8D7DA", "#721C24")
+        self._refresh_sessions_view()
+
+    def _refresh_sessions_view(self) -> None:
+        if not hasattr(self, "tree_sessions"):
+            return
+        for item in self.tree_sessions.get_children():
+            self.tree_sessions.delete(item)
+        cur_id = self.current_session.session_id if self.current_session else None
+        for s in self.session_mgr.list_sessions(include_closed=self.show_closed_var.get()):
+            found, total = s.get_progress()
+            label = s.get_status_label()
+            tags = []
+            if s.session_id == cur_id:
+                tags.append("current")
+            if s.is_closed:
+                tags.append("closed")
+            elif total and found >= total:
+                tags.append("done")
+            self.tree_sessions.insert("", "end", iid=s.session_id, values=(
+                "▶" if s.session_id == cur_id else "",
+                s.name, s.tk or "-", s.act_date or "-", f"{found} / {total}", label, format_short_dt(s.updated_at),
+            ), tags=tuple(tags))
+
+    def _selected_session_id(self) -> Optional[str]:
+        sel = self.tree_sessions.selection()
+        if not sel:
+            messagebox.showinfo("Сверки", "Выберите сверку в списке.")
+            return None
+        return sel[0]
+
+    def _switch_to_selected_session(self) -> None:
+        sid = self._selected_session_id()
+        if sid and sid in self.session_mgr.sessions:
+            self._activate_session(self.session_mgr.sessions[sid])
+
+    def _close_selected_session(self) -> None:
+        sid = self._selected_session_id()
+        if not sid:
+            return
+        sess = self.session_mgr.sessions.get(sid)
+        if not sess or sess.is_closed:
+            return
+        found, total = sess.get_progress()
+        msg = f"Закрыть сверку «{sess.name}»?\nОтсканировано: {found} из {total}."
+        if found < total:
+            msg += f"\n\nВнимание: не отсканировано {total - found} строк."
+        if not messagebox.askyesno("Закрыть сверку", msg):
+            return
+        if messagebox.askyesno("Итоговая сверка", "Выгрузить итоговую сверку в Excel перед закрытием?"):
+            if self.current_session is not sess:
+                self._activate_session(sess)
+            self._export_final_reconciliation()
+        self.session_mgr.close_session(sid)
+        nxt = self.session_mgr.get_active_session()
+        self._activate_session(nxt if nxt and not nxt.is_closed else None)
+        if self.current_session is None:
+            self._set_banner("Сверка закрыта. Загрузите новый PDF или выберите сверку.", "#E9ECEF", "#212529")
+
+    def _reopen_selected_session(self) -> None:
+        sid = self._selected_session_id()
+        if sid:
+            self.session_mgr.reopen_session(sid)
+            self._activate_session(self.session_mgr.sessions.get(sid))
+
+    def _delete_selected_session(self) -> None:
+        sid = self._selected_session_id()
+        if not sid:
+            return
+        sess = self.session_mgr.sessions.get(sid)
+        if not sess or not messagebox.askyesno("Удалить сверку", f"Удалить сверку «{sess.name}» вместе с журналом сканирования?\nДействие необратимо."):
+            return
+        was_current = self.current_session is sess
+        self.session_mgr.delete_session(sid)
+        if was_current:
+            self.current_session = None
+            self._activate_session(self.session_mgr.get_active_session())
+        else:
+            self._refresh_sessions_view()
+
     def _on_close(self) -> None:
+        self._persist_current()
+        try:
+            self.session_mgr.save_state({
+                "search_mode": self.search_mode_var.get(),
+                "search_archive": self.search_archive_var.get(),
+                "reverse_view": self.reverse_view_var.get(),
+            })
+        except Exception:
+            pass
         self.scanner.disconnect()
         self.root.destroy()
 
