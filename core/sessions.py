@@ -105,7 +105,8 @@ class SessionManager:
         items = list(self.sessions.values())
         if not include_closed:
             items = [s for s in items if not s.is_closed]
-        items.sort(key=lambda s: (1 if s.is_closed else 0, -(self._parse_ts(s.updated_at))))
+        # Стабильный порядок: активные сверху по дате создания (новые выше), закрытые ниже
+        items.sort(key=lambda s: (1 if s.is_closed else 0, -(self._parse_ts(s.created_at)), s.session_id))
         return items
 
     @staticmethod
