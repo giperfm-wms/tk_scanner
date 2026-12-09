@@ -58,7 +58,7 @@ def _resolve_fonts(root: tk.Tk) -> Tuple[str, str]:
         return FONT_UI, FONT_MONO
 
     ui_font = FONT_UI
-    for candidate in ("giper Open Sans", "Open Sans", "Segoe UI", "DejaVu Sans"):
+    for candidate in ("Open Sans", "Segoe UI", "DejaVu Sans"):
         if candidate in available:
             ui_font = candidate
             break
@@ -768,8 +768,9 @@ class TkScannerApp:
         card_final.grid(row=2, column=0, sticky="ew")
 
         frm_final_inner = tk.Frame(card_final, bg=t["bg_card"])
-        frm_final_inner.pack(fill="x", padx=12, pady=8)
+        frm_final_inner.pack(fill="x", padx=12, pady=10)
         frm_final_inner.columnconfigure(0, weight=1)
+        frm_final_inner.rowconfigure(0, weight=1)
 
         frm_prog = tk.Frame(frm_final_inner, bg=t["bg_card"])
         frm_prog.grid(row=0, column=0, sticky="ew", padx=(0, 16))
@@ -789,14 +790,14 @@ class TkScannerApp:
             maximum=100,
             value=0,
         )
-        self.progress_bar.pack(fill="x", pady=(4, 0))
+        self.progress_bar.pack(fill="x", pady=(5, 0))
 
         ttk.Button(
             frm_final_inner,
             text="Выгрузить итоговую сверку (.xlsx)...",
             style="Accent.TButton",
             command=self._export_final_reconciliation,
-        ).grid(row=0, column=1, sticky="e")
+        ).grid(row=0, column=1, sticky="nse")
 
         # --- Дисклеймер ---
         lbl_disclaimer = ttk.Label(
@@ -1493,6 +1494,14 @@ class TkScannerApp:
 
 
 def main() -> None:
+    if sys.platform.startswith("win"):
+        try:
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        except Exception:
+            try:
+                ctypes.windll.user32.SetProcessDPIAware()
+            except Exception:
+                pass
     root = tk.Tk()
     TkScannerApp(root)
     root.mainloop()
