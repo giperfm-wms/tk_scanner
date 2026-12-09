@@ -1,3 +1,4 @@
+import ctypes
 import datetime
 import os
 import subprocess
@@ -5,7 +6,7 @@ import sys
 import webbrowser
 from pathlib import Path
 import tkinter as tk
-from tkinter import ttk, filedialog, messagebox
+from tkinter import ttk, filedialog, messagebox, font as tkfont
 from typing import Dict, List, Optional, Tuple
 
 from pdf_parser import FileParseResult, ShipmentRecord, parse_pdf_file
@@ -33,6 +34,42 @@ def resource_path(rel_path: str) -> str:
 
 FONT_UI = "Segoe UI" if sys.platform.startswith("win") else "DejaVu Sans"
 FONT_MONO = "Consolas" if sys.platform.startswith("win") else "DejaVu Sans Mono"
+
+
+def _register_bundled_fonts() -> None:
+    fonts_dir = resource_path(os.path.join("assets", "fonts"))
+    if not os.path.isdir(fonts_dir):
+        return
+    if sys.platform.startswith("win"):
+        try:
+            gdi32 = ctypes.windll.gdi32
+            for fname in os.listdir(fonts_dir):
+                if fname.lower().endswith((".ttf", ".otf")):
+                    fpath = os.path.join(fonts_dir, fname)
+                    gdi32.AddFontResourceExW(fpath, 0x10, 0)  # FR_PRIVATE
+        except Exception:
+            pass
+
+
+def _resolve_fonts(root: tk.Tk) -> Tuple[str, str]:
+    try:
+        available = set(tkfont.families(root))
+    except Exception:
+        return FONT_UI, FONT_MONO
+
+    ui_font = FONT_UI
+    for candidate in ("giper Open Sans", "Open Sans", "Segoe UI", "DejaVu Sans"):
+        if candidate in available:
+            ui_font = candidate
+            break
+
+    mono_font = FONT_MONO
+    for candidate in ("giper IBM Plex Mono", "IBM Plex Mono", "Consolas", "DejaVu Sans Mono"):
+        if candidate in available:
+            mono_font = candidate
+            break
+
+    return ui_font, mono_font
 
 # Палитра giper.fm
 THEME = {
@@ -79,12 +116,16 @@ def open_file_in_os(path: str) -> None:
 
 class TkScannerApp:
     def __init__(self, root: tk.Tk) -> None:
+        global FONT_UI, FONT_MONO
         self.root = root
+        _register_bundled_fonts()
+        FONT_UI, FONT_MONO = _resolve_fonts(self.root)
         self.root.title("giper.fm — Проверка актов ТК и сканер ШК")
-        self.root.geometry("1200x840")
-        self.root.minsize(980, 700)
+        self.root.geometry("1240x860")
+        self.root.minsize(1040, 720)
         self._logo_img: Optional[tk.PhotoImage] = None
         self._icon_img: Optional[tk.PhotoImage] = None
+        self._widget_imgs: Dict[str, object] = {}
         self._apply_window_icon()
 
         self.app_dir = get_app_dir()
@@ -137,6 +178,93 @@ class TkScannerApp:
             except Exception:
                 pass
 
+    def _install_custom_indicators(self, style: ttk.Style) -> None:
+        """Создаёт сглаженные чекбоксы и радиокнопки в стиле giper.fm."""
+        try:
+            from PIL import Image, ImageDraw, ImageTk
+        except Exception:
+            return
+
+        t = THEME
+        s = 32  # 2x supersampling -> 16x16
+
+        def _make_check(bg: str, border: str, check_col: Optional[str]) -> "ImageTk.PhotoImage":
+            im = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+            d = ImageDraw.Draw(im)
+            d.rounded_rectangle([2, 2, s - 3, s - 3], radius=7, fill=bg, outline=border, width=3)
+            if check_col:
+                d.line([(8, 17), (14, 23), (24, 10)], fill=check_col, width=4, joint="curve")
+            return ImageTk.PhotoImage(im.resize((16, 16), Image.LANCZOS))
+
+        def _make_radio(bg: str, border: str, dot_col: Optional[str], ring_fill: Optional[str] = None) -> "ImageTk.PhotoImage":
+            im = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+            d = ImageDraw.Draw(im)
+            d.ellipse([2, 2, s - 3, s - 3], fill=ring_fill or bg, outline=border, width=3)
+            if dot_col:
+                d.ellipse([10, 10, s - 11, s - 11], fill=dot_col)
+            return ImageTk.PhotoImage(im.resize((16, 16), Image.LANCZOS))
+
+        imgs = {
+            "chk_off": _make_check("#FFFFFF", "#BFC6CF", None),
+            "chk_off_h": _make_check("#FFFFFF", t["blue"], None),
+            "chk_on": _make_check(t["blue"], t["blue"], "#FFFFFF"),
+            "chk_on_h": _make_check(t["blue_hover"], t["blue_hover"], "#FFFFFF"),
+            "dchk_off": _make_check("#2C2C2C", "#6B7280", None),
+            "dchk_off_h": _make_check("#363636", t["lime"], None),
+            "dchk_on": _make_check(t["lime"], t["lime"], t["text_primary"]),
+            "dchk_on_h": _make_check(t["lime_hover"], t["lime_hover"], t["text_primary"]),
+            "rad_off": _make_radio("#FFFFFF", "#BFC6CF", None),
+            "rad_off_h": _make_radio("#FFFFFF", t["blue"], None),
+            "rad_on": _make_radio(t["blue"], t["blue"], "#FFFFFF", ring_fill=t["blue"]),
+            "rad_on_h": _make_radio(t["blue_hover"], t["blue_hover"], "#FFFFFF", ring_fill=t["blue_hover"]),
+        }
+        self._widget_imgs.update(imgs)
+
+        if "GiperCheck.indicator" not in style.element_names():
+            style.element_create(
+                "GiperCheck.indicator", "image", imgs["chk_off"],
+                ("selected", "active", imgs["chk_on_h"]),
+                ("selected", imgs["chk_on"]),
+                ("active", imgs["chk_off_h"]),
+                sticky="w", padding=(0, 0, 6, 0),
+            )
+        style.layout("TCheckbutton", [
+            ("Checkbutton.padding", {"sticky": "nswe", "children": [
+                ("GiperCheck.indicator", {"side": "left", "sticky": ""}),
+                ("Checkbutton.label", {"side": "left", "sticky": "w"}),
+            ]}),
+        ])
+
+        if "GiperDarkCheck.indicator" not in style.element_names():
+            style.element_create(
+                "GiperDarkCheck.indicator", "image", imgs["dchk_off"],
+                ("selected", "active", imgs["dchk_on_h"]),
+                ("selected", imgs["dchk_on"]),
+                ("active", imgs["dchk_off_h"]),
+                sticky="w", padding=(0, 0, 6, 0),
+            )
+        style.layout("Dark.TCheckbutton", [
+            ("Checkbutton.padding", {"sticky": "nswe", "children": [
+                ("GiperDarkCheck.indicator", {"side": "left", "sticky": ""}),
+                ("Checkbutton.label", {"side": "left", "sticky": "w"}),
+            ]}),
+        ])
+
+        if "GiperRadio.indicator" not in style.element_names():
+            style.element_create(
+                "GiperRadio.indicator", "image", imgs["rad_off"],
+                ("selected", "active", imgs["rad_on_h"]),
+                ("selected", imgs["rad_on"]),
+                ("active", imgs["rad_off_h"]),
+                sticky="w", padding=(0, 0, 6, 0),
+            )
+        style.layout("TRadiobutton", [
+            ("Radiobutton.padding", {"sticky": "nswe", "children": [
+                ("GiperRadio.indicator", {"side": "left", "sticky": ""}),
+                ("Radiobutton.label", {"side": "left", "sticky": "w"}),
+            ]}),
+        ])
+
     def _configure_style(self) -> None:
         style = ttk.Style(self.root)
         if "clam" in style.theme_names():
@@ -144,6 +272,7 @@ class TkScannerApp:
 
         t = THEME
         self.root.configure(bg=t["bg_page"])
+        self._install_custom_indicators(style)
 
         style.configure("TFrame", background=t["bg_page"])
         style.configure("Card.TFrame", background=t["bg_card"])
@@ -154,13 +283,51 @@ class TkScannerApp:
         style.configure("CardTitle.TLabel", background=t["bg_card"], foreground=t["text_primary"], font=(FONT_UI, 10, "bold"))
         style.configure("PageFooter.TLabel", background=t["bg_page"], foreground=t["text_muted"], font=(FONT_UI, 8))
 
-        style.configure("TCheckbutton", background=t["bg_card"], foreground=t["text_primary"], font=(FONT_UI, 9))
+        style.configure("TCheckbutton", background=t["bg_card"], foreground=t["text_primary"], font=(FONT_UI, 9), padding=(2, 2))
         style.map("TCheckbutton", background=[("active", t["bg_card"])])
-        style.configure("Dark.TCheckbutton", background=t["bg_dark"], foreground="#E5E7EB", font=(FONT_UI, 9))
+        style.configure("Dark.TCheckbutton", background=t["bg_dark"], foreground="#E5E7EB", font=(FONT_UI, 9), padding=(2, 2))
         style.map("Dark.TCheckbutton", background=[("active", t["bg_dark"])], foreground=[("active", "#FFFFFF")])
 
-        style.configure("TRadiobutton", background=t["bg_card"], foreground=t["text_primary"], font=(FONT_UI, 9))
+        style.configure("TRadiobutton", background=t["bg_card"], foreground=t["text_primary"], font=(FONT_UI, 9), padding=(2, 2))
         style.map("TRadiobutton", background=[("active", t["bg_card"])])
+
+        style.configure(
+            "Dark.TCombobox",
+            fieldbackground=t["bg_dark_elevated"],
+            background="#3A3A3A",
+            foreground="#FFFFFF",
+            arrowcolor=t["lime"],
+            bordercolor="#3F3F46",
+            lightcolor="#3F3F46",
+            darkcolor="#3F3F46",
+            padding=(6, 4),
+            font=(FONT_UI, 9),
+        )
+        style.map(
+            "Dark.TCombobox",
+            fieldbackground=[("readonly", t["bg_dark_elevated"])],
+            foreground=[("readonly", "#FFFFFF")],
+            selectbackground=[("readonly", t["bg_dark_elevated"])],
+            selectforeground=[("readonly", "#FFFFFF")],
+        )
+        self.root.option_add("*TCombobox*Listbox.background", "#FFFFFF")
+        self.root.option_add("*TCombobox*Listbox.foreground", t["text_primary"])
+        self.root.option_add("*TCombobox*Listbox.selectBackground", t["blue"])
+        self.root.option_add("*TCombobox*Listbox.selectForeground", "#FFFFFF")
+        self.root.option_add("*TCombobox*Listbox.font", (FONT_UI, 9))
+
+        style.configure(
+            "Vertical.TScrollbar",
+            troughcolor=t["bg_page"],
+            background="#CBD2D9",
+            arrowcolor=t["text_secondary"],
+            bordercolor=t["bg_page"],
+            lightcolor="#CBD2D9",
+            darkcolor="#CBD2D9",
+            relief="flat",
+            width=10,
+        )
+        style.map("Vertical.TScrollbar", background=[("active", "#9AA5B1")])
 
         style.configure(
             "TButton",
@@ -169,6 +336,7 @@ class TkScannerApp:
             background=t["bg_subtle"],
             foreground=t["text_primary"],
             bordercolor=t["border"],
+            focusthickness=0,
             relief="flat",
         )
         style.map(
@@ -183,6 +351,7 @@ class TkScannerApp:
             background=t["blue"],
             foreground="#FFFFFF",
             bordercolor=t["blue"],
+            focusthickness=0,
             relief="flat",
         )
         style.map(
@@ -198,6 +367,7 @@ class TkScannerApp:
             background=t["bg_dark_elevated"],
             foreground="#F3F4F6",
             bordercolor="#3F3F46",
+            focusthickness=0,
             relief="flat",
         )
         style.map(
@@ -213,6 +383,7 @@ class TkScannerApp:
             background=t["lime"],
             foreground=t["text_primary"],
             bordercolor=t["lime"],
+            focusthickness=0,
             relief="flat",
         )
         style.map(
@@ -337,7 +508,9 @@ class TkScannerApp:
             scan_bar, text="Обновить", style="Dark.TButton", command=lambda: self._refresh_ports(False),
         ).pack(side="right", padx=4)
 
-        self.cmb_ports = ttk.Combobox(scan_bar, textvariable=self.port_var, width=13, state="readonly")
+        self.cmb_ports = ttk.Combobox(
+            scan_bar, textvariable=self.port_var, width=11, state="readonly", style="Dark.TCombobox",
+        )
         self.cmb_ports.pack(side="right", padx=4)
 
         tk.Label(
@@ -348,12 +521,17 @@ class TkScannerApp:
         # === Основная область контента ===
         main_area = tk.Frame(self.root, bg=t["bg_page"])
         main_area.pack(fill="both", expand=True, padx=12, pady=10)
+        main_area.columnconfigure(0, weight=1)
+        main_area.rowconfigure(0, weight=0)
+        main_area.rowconfigure(1, weight=1)
+        main_area.rowconfigure(2, weight=0)
 
         # --- Верхний ряд (2 карточки: Сверки + Файлы текущей сверки) ---
         top_row = tk.Frame(main_area, bg=t["bg_page"])
-        top_row.pack(fill="x", pady=(0, 8))
-        top_row.columnconfigure(0, weight=11)
-        top_row.columnconfigure(1, weight=9)
+        top_row.grid(row=0, column=0, sticky="nsew", pady=(0, 8))
+        top_row.columnconfigure(0, weight=11, uniform="top_cards")
+        top_row.columnconfigure(1, weight=9, uniform="top_cards")
+        top_row.rowconfigure(0, weight=1)
 
         # Левая карточка: Сверки (сессии)
         card_sess, body_sess = self._make_card(
@@ -371,23 +549,29 @@ class TkScannerApp:
             frm_sess_btns, text="Закрытые", variable=self.show_closed_var, command=self._refresh_sessions_view
         ).pack(side="right")
 
+        frm_sess_tree = tk.Frame(body_sess, bg=t["bg_card"])
+        frm_sess_tree.pack(fill="both", expand=True)
+
         cols_sess = ("active", "name", "tk", "date", "progress", "status", "updated")
-        self.tree_sessions = ttk.Treeview(body_sess, columns=cols_sess, show="headings", height=4)
-        for col, title, width, anchor in (
-            ("active", "", 26, "center"),
-            ("name", "Сверка", 190, "w"),
-            ("tk", "ТК", 72, "center"),
-            ("date", "Дата", 78, "center"),
-            ("progress", "Прогресс", 78, "center"),
-            ("status", "Статус", 105, "center"),
-            ("updated", "Обновлена", 86, "center"),
+        self.tree_sessions = ttk.Treeview(frm_sess_tree, columns=cols_sess, show="headings", height=4)
+        for col, title, width, minw, anchor, stretch in (
+            ("active", "", 26, 26, "center", False),
+            ("name", "Сверка", 170, 120, "w", True),
+            ("tk", "ТК", 66, 55, "center", False),
+            ("date", "Дата", 74, 65, "center", False),
+            ("progress", "Прогресс", 72, 65, "center", False),
+            ("status", "Статус", 98, 80, "center", False),
+            ("updated", "Обновлена", 80, 72, "center", False),
         ):
             self.tree_sessions.heading(col, text=title)
-            self.tree_sessions.column(col, width=width, anchor=anchor)
+            self.tree_sessions.column(col, width=width, minwidth=minw, anchor=anchor, stretch=stretch)
         self.tree_sessions.tag_configure("current", background="#EAEFFF", foreground=t["blue"], font=(FONT_UI, 9, "bold"))
         self.tree_sessions.tag_configure("closed", foreground=t["text_muted"])
         self.tree_sessions.tag_configure("done", foreground=t["ok_fg"])
-        self.tree_sessions.pack(fill="both", expand=True)
+        sess_scroll = ttk.Scrollbar(frm_sess_tree, orient="vertical", command=self.tree_sessions.yview)
+        self.tree_sessions.configure(yscrollcommand=sess_scroll.set)
+        self.tree_sessions.pack(side="left", fill="both", expand=True)
+        sess_scroll.pack(side="right", fill="y")
         self.tree_sessions.bind("<Double-1>", lambda _e: self._switch_to_selected_session())
 
         # Правая карточка: Акты ТК (PDF) и датасет (Excel)
@@ -403,8 +587,11 @@ class TkScannerApp:
         ttk.Button(frm_btns, text="В Excel...", command=self._save_excel).pack(side="left", padx=2)
         ttk.Button(frm_btns, text="Из Excel...", command=self._load_excel).pack(side="left", padx=2)
 
+        frm_files_tree = tk.Frame(body_data, bg=t["bg_card"])
+        frm_files_tree.pack(fill="both", expand=True)
+
         cols_files = ("file", "tk", "date", "unique", "rows", "status")
-        self.tree_files = ttk.Treeview(body_data, columns=cols_files, show="headings", height=3)
+        self.tree_files = ttk.Treeview(frm_files_tree, columns=cols_files, show="headings", height=3)
         file_headings = {
             "file": "Файл",
             "tk": "ТК",
@@ -419,13 +606,16 @@ class TkScannerApp:
                 text=title,
                 command=lambda c=col: self._sort_treeview(self.tree_files, c, False),
             )
-        self.tree_files.column("file", width=165)
-        self.tree_files.column("tk", width=68, anchor="center")
-        self.tree_files.column("date", width=76, anchor="center")
-        self.tree_files.column("unique", width=55, anchor="center")
-        self.tree_files.column("rows", width=55, anchor="center")
-        self.tree_files.column("status", width=105)
-        self.tree_files.pack(fill="both", expand=True)
+        self.tree_files.column("file", width=150, minwidth=100, stretch=True)
+        self.tree_files.column("tk", width=64, minwidth=50, anchor="center", stretch=False)
+        self.tree_files.column("date", width=72, minwidth=65, anchor="center", stretch=False)
+        self.tree_files.column("unique", width=48, minwidth=42, anchor="center", stretch=False)
+        self.tree_files.column("rows", width=48, minwidth=42, anchor="center", stretch=False)
+        self.tree_files.column("status", width=92, minwidth=70, stretch=True)
+        files_scroll = ttk.Scrollbar(frm_files_tree, orient="vertical", command=self.tree_files.yview)
+        self.tree_files.configure(yscrollcommand=files_scroll.set)
+        self.tree_files.pack(side="left", fill="both", expand=True)
+        files_scroll.pack(side="right", fill="y")
         self._bind_copy_and_menu(self.tree_files, is_files=True)
 
         frm_data_foot = tk.Frame(body_data, bg=t["bg_card"])
@@ -447,16 +637,17 @@ class TkScannerApp:
         card_check, body_check = self._make_card(
             main_area, "Сканирование и проверка", "введите ШК вручную или отсканируйте"
         )
-        card_check.pack(fill="both", expand=True, pady=(0, 8))
+        card_check.grid(row=1, column=0, sticky="nsew", pady=(0, 8))
 
         frm_controls = tk.Frame(body_check, bg=t["bg_card"])
         frm_controls.pack(fill="x", pady=(0, 8))
+        frm_controls.columnconfigure(1, weight=1)
 
-        ttk.Label(frm_controls, text="ШК / номер:").pack(side="left", padx=(0, 6))
+        # Ряд 0: поле ввода + Проверить + Выгрузить журнал
+        ttk.Label(frm_controls, text="ШК / номер:").grid(row=0, column=0, sticky="w", padx=(0, 8), pady=(0, 6))
         self.ent_manual = tk.Entry(
             frm_controls,
             textvariable=self.manual_code_var,
-            width=30,
             font=(FONT_MONO, 11),
             bg="#FFFFFF",
             fg=t["text_primary"],
@@ -466,33 +657,37 @@ class TkScannerApp:
             highlightbackground=t["border"],
             highlightcolor=t["blue"],
         )
-        self.ent_manual.pack(side="left", padx=(0, 6), ipady=3)
+        self.ent_manual.grid(row=0, column=1, sticky="ew", padx=(0, 6), ipady=3, pady=(0, 6))
         self.ent_manual.bind("<Return>", lambda _e: self._on_manual_submit())
         self._bind_entry_clipboard(self.ent_manual)
-        ttk.Button(frm_controls, text="Проверить", style="Accent.TButton", command=self._on_manual_submit).pack(side="left", padx=(0, 12))
-
-        ttk.Label(frm_controls, text="Поиск:", style="Muted.TLabel").pack(side="left", padx=(0, 4))
-        ttk.Radiobutton(
-            frm_controls, text="По части строки", variable=self.search_mode_var, value="partial"
-        ).pack(side="left", padx=2)
-        ttk.Radiobutton(
-            frm_controls, text="Целый номер", variable=self.search_mode_var, value="exact"
-        ).pack(side="left", padx=2)
-
-        ttk.Checkbutton(
-            frm_controls,
-            text="Обратная сверка (датасет)",
-            variable=self.reverse_view_var,
-            command=self._refresh_history_view,
-        ).pack(side="left", padx=(14, 4))
-
+        ttk.Button(
+            frm_controls, text="Проверить", style="Accent.TButton", command=self._on_manual_submit
+        ).grid(row=0, column=2, sticky="w", padx=(0, 12), pady=(0, 6))
         ttk.Button(
             frm_controls, text="Выгрузить журнал (.xlsx)...", command=self._export_log
-        ).pack(side="right")
+        ).grid(row=0, column=3, sticky="e", pady=(0, 6))
+
+        # Ряд 1: режим поиска + обратная сверка
+        ttk.Label(frm_controls, text="Поиск:", style="Muted.TLabel").grid(row=1, column=0, sticky="w", padx=(0, 8))
+        frm_opts = tk.Frame(frm_controls, bg=t["bg_card"])
+        frm_opts.grid(row=1, column=1, columnspan=3, sticky="w")
+        ttk.Radiobutton(
+            frm_opts, text="По части строки", variable=self.search_mode_var, value="partial"
+        ).pack(side="left", padx=(0, 10))
+        ttk.Radiobutton(
+            frm_opts, text="Целый номер", variable=self.search_mode_var, value="exact"
+        ).pack(side="left", padx=(0, 18))
+        ttk.Checkbutton(
+            frm_opts,
+            text="Обратная сверка (показать весь датасет)",
+            variable=self.reverse_view_var,
+            command=self._refresh_history_view,
+        ).pack(side="left")
 
         # Баннер результата с левой цветной полосой
         frm_banner_row = tk.Frame(body_check, bg=t["bg_card"])
         frm_banner_row.pack(fill="x", pady=(0, 8))
+        frm_banner_row.columnconfigure(0, weight=1)
 
         self._banner_box = tk.Frame(
             frm_banner_row,
@@ -500,7 +695,7 @@ class TkScannerApp:
             highlightbackground=t["border"],
             highlightthickness=1,
         )
-        self._banner_box.pack(side="left", fill="x", expand=True)
+        self._banner_box.grid(row=0, column=0, sticky="nsew")
 
         self._banner_stripe = tk.Frame(self._banner_box, bg=t["neutral_stripe"], width=5)
         self._banner_stripe.pack(side="left", fill="y")
@@ -521,7 +716,7 @@ class TkScannerApp:
         self.btn_open_dataset = ttk.Button(
             frm_banner_row, text="Открыть датасет", command=self._open_current_dataset
         )
-        self.btn_open_dataset.pack(side="right", padx=(8, 0), fill="y")
+        self.btn_open_dataset.grid(row=0, column=1, sticky="ns", padx=(8, 0))
 
         # Таблица журнала / обратной сверки
         frm_hist_table = tk.Frame(body_check, bg=t["bg_card"])
@@ -545,13 +740,13 @@ class TkScannerApp:
                 command=lambda c=col: self._sort_treeview(self.tree_history, c, False),
             )
 
-        self.tree_history.column("time", width=75, anchor="center")
-        self.tree_history.column("scanned", width=180)
-        self.tree_history.column("status", width=120, anchor="center")
-        self.tree_history.column("tk", width=85, anchor="center")
-        self.tree_history.column("our_code", width=170)
-        self.tree_history.column("dataset_row", width=80, anchor="center")
-        self.tree_history.column("source", width=250)
+        self.tree_history.column("time", width=75, minwidth=65, anchor="center", stretch=False)
+        self.tree_history.column("scanned", width=180, minwidth=120, stretch=True)
+        self.tree_history.column("status", width=120, minwidth=95, anchor="center", stretch=False)
+        self.tree_history.column("tk", width=85, minwidth=65, anchor="center", stretch=False)
+        self.tree_history.column("our_code", width=170, minwidth=110, stretch=True)
+        self.tree_history.column("dataset_row", width=80, minwidth=65, anchor="center", stretch=False)
+        self.tree_history.column("source", width=240, minwidth=140, stretch=True)
 
         scrollbar = ttk.Scrollbar(frm_hist_table, orient="vertical", command=self.tree_history.yview)
         self.tree_history.configure(yscrollcommand=scrollbar.set)
@@ -570,13 +765,14 @@ class TkScannerApp:
             highlightbackground=t["border"],
             highlightthickness=1,
         )
-        card_final.pack(fill="x")
+        card_final.grid(row=2, column=0, sticky="ew")
 
         frm_final_inner = tk.Frame(card_final, bg=t["bg_card"])
         frm_final_inner.pack(fill="x", padx=12, pady=8)
+        frm_final_inner.columnconfigure(0, weight=1)
 
         frm_prog = tk.Frame(frm_final_inner, bg=t["bg_card"])
-        frm_prog.pack(side="left", fill="x", expand=True, padx=(0, 16))
+        frm_prog.grid(row=0, column=0, sticky="ew", padx=(0, 16))
 
         self.lbl_final_stats = ttk.Label(
             frm_prog,
@@ -600,7 +796,7 @@ class TkScannerApp:
             text="Выгрузить итоговую сверку (.xlsx)...",
             style="Accent.TButton",
             command=self._export_final_reconciliation,
-        ).pack(side="right")
+        ).grid(row=0, column=1, sticky="e")
 
         # --- Дисклеймер ---
         lbl_disclaimer = ttk.Label(
