@@ -1,8 +1,9 @@
 import os
 from typing import List, Tuple
 import openpyxl
-from openpyxl.styles import Font, PatternFill, Alignment
-from pdf_parser import ShipmentRecord
+from openpyxl.styles import Alignment, Font, PatternFill
+
+from core.models import ShipmentRecord
 
 EXCEL_HEADERS = [
     "ТК",
@@ -20,12 +21,18 @@ EXCEL_HEADERS = [
 ]
 
 
+def _autosize_columns(ws) -> None:
+    for col in ws.columns:
+        max_len = max((len(str(c.value or "")) for c in col), default=10)
+        ws.column_dimensions[col[0].column_letter].width = min(max(max_len + 3, 12), 45)
+
+
 def save_records_to_excel(records: List[ShipmentRecord], output_path: str) -> None:
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Все отправления"
 
-    header_fill = PatternFill(start_color="1F4E78", end_color="1F4E78", fill_type="solid")
+    header_fill = PatternFill(start_color="1F1F1F", end_color="1F1F1F", fill_type="solid")
     header_font = Font(color="FFFFFF", bold=True)
 
     ws.append(EXCEL_HEADERS)
@@ -53,15 +60,7 @@ def save_records_to_excel(records: List[ShipmentRecord], output_path: str) -> No
 
     ws.freeze_panes = "A2"
     ws.auto_filter.ref = f"A1:L{max(1, len(records) + 1)}"
-
-    for col in ws.columns:
-        max_len = 0
-        col_letter = col[0].column_letter
-        for cell in col:
-            val = str(cell.value or "")
-            if len(val) > max_len:
-                max_len = len(val)
-        ws.column_dimensions[col_letter].width = min(max(max_len + 3, 12), 45)
+    _autosize_columns(ws)
 
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
     wb.save(output_path)
@@ -74,6 +73,7 @@ def load_records_from_excel(excel_path: str) -> List[ShipmentRecord]:
     rows = ws.iter_rows(values_only=True)
     header = next(rows, None)
     if not header:
+        wb.close()
         return records
 
     for row in rows:
@@ -100,7 +100,7 @@ def load_records_from_excel(excel_path: str) -> List[ShipmentRecord]:
 
 
 def search_in_archive(archive_dir: str, query_code: str, partial: bool = True) -> List[Tuple[str, int, ShipmentRecord]]:
-    """Ищет код во всех .xlsx файлах в папке archive_dir. Возвращает [(имя_файла, №_строки_в_файле, ShipmentRecord)]."""
+    """Ищет код во всех .xlsx файлах в папке archive_dir."""
     matches: List[Tuple[str, int, ShipmentRecord]] = []
     if not os.path.isdir(archive_dir):
         return matches
@@ -123,10 +123,7 @@ def search_in_archive(archive_dir: str, query_code: str, partial: bool = True) -
             continue
         for idx, rec in enumerate(recs, start=1):
             fields = [rec.tk_code.upper(), rec.our_code.upper(), rec.customer_barcode.upper()]
-            if partial:
-                hit = any(q in f for f in fields if f)
-            else:
-                hit = any(q == f for f in fields if f)
+            hit = any((q in f if partial else q == f) for f in fields if f)
             if hit:
                 matches.append((fname, idx, rec))
     return matches
@@ -156,7 +153,7 @@ def export_scan_log_to_excel(log_rows: List[dict], output_path: str) -> None:
     ws = wb.active
     ws.title = "Журнал сканирования"
 
-    header_fill = PatternFill(start_color="1F4E78", end_color="1F4E78", fill_type="solid")
+    header_fill = PatternFill(start_color="1F1F1F", end_color="1F1F1F", fill_type="solid")
     header_font = Font(color="FFFFFF", bold=True)
 
     ws.append(headers)
@@ -189,15 +186,7 @@ def export_scan_log_to_excel(log_rows: List[dict], output_path: str) -> None:
 
     ws.freeze_panes = "A2"
     ws.auto_filter.ref = f"A1:P{max(1, len(log_rows) + 1)}"
-
-    for col in ws.columns:
-        max_len = 0
-        col_letter = col[0].column_letter
-        for cell in col:
-            val = str(cell.value or "")
-            if len(val) > max_len:
-                max_len = len(val)
-        ws.column_dimensions[col_letter].width = min(max(max_len + 3, 12), 45)
+    _autosize_columns(ws)
 
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
     wb.save(output_path)
@@ -217,12 +206,11 @@ def export_final_reconciliation(
                 scanned_by_row[r_idx] = entry.get("time", "")
 
     wb = openpyxl.Workbook()
-    header_fill = PatternFill(start_color="1F4E78", end_color="1F4E78", fill_type="solid")
+    header_fill = PatternFill(start_color="1F1F1F", end_color="1F1F1F", fill_type="solid")
     header_font = Font(color="FFFFFF", bold=True)
     found_fill = PatternFill(start_color="D4EDDA", end_color="D4EDDA", fill_type="solid")
     missing_fill = PatternFill(start_color="F8D7DA", end_color="F8D7DA", fill_type="solid")
 
-    # Лист 1: Сверка с датасетом
     ws1 = wb.active
     ws1.title = "Сверка с датасетом"
     headers1 = EXCEL_HEADERS + ["Статус сверки", "Время сканирования"]
@@ -258,11 +246,8 @@ def export_final_reconciliation(
 
     ws1.freeze_panes = "A2"
     ws1.auto_filter.ref = f"A1:N{max(1, len(records) + 1)}"
-    for col in ws1.columns:
-        max_len = max((len(str(c.value or "")) for c in col), default=10)
-        ws1.column_dimensions[col[0].column_letter].width = min(max(max_len + 3, 12), 45)
+    _autosize_columns(ws1)
 
-    # Лист 2: Отсканированное
     ws2 = wb.create_sheet(title="Отсканированное")
     headers2 = [
         "Время",
@@ -298,9 +283,7 @@ def export_final_reconciliation(
 
     ws2.freeze_panes = "A2"
     ws2.auto_filter.ref = f"A1:I{max(1, len(scan_log) + 1)}"
-    for col in ws2.columns:
-        max_len = max((len(str(c.value or "")) for c in col), default=10)
-        ws2.column_dimensions[col[0].column_letter].width = min(max(max_len + 3, 12), 45)
+    _autosize_columns(ws2)
 
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
     wb.save(output_path)

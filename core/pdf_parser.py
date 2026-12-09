@@ -1,35 +1,9 @@
 import os
 import re
-from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
 import pdfplumber
 
-
-@dataclass
-class ShipmentRecord:
-    tk: str
-    source_file: str
-    act_date: str
-    row_num: str
-    tk_code: str          # Внутренний номер ТК (ШК Исполнителя / № отправления / № заказа агента)
-    our_code: str         # Наш внутренний номер (ALICESTORE-... / № заказа заказчика)
-    customer_barcode: str = ""  # ШК Заказчика (если отличается от tk_code, напр. в 5 Пост)
-    weight: str = ""
-    declared_value: str = ""
-    places: str = ""
-    order_date: str = ""
-    cod_amount: str = ""  # Налож. платеж
-
-
-@dataclass
-class FileParseResult:
-    file_path: str
-    file_name: str
-    tk: str
-    act_date: str
-    records: List[ShipmentRecord] = field(default_factory=list)
-    unique_tk_codes: int = 0
-    error: Optional[str] = None
+from core.models import FileParseResult, ShipmentRecord
 
 
 def _clean(val: Optional[str]) -> str:
@@ -61,14 +35,9 @@ def _parse_5post(tables: List[List[List[str]]], file_name: str, act_date: str) -
     for table in tables:
         for row in table:
             cells = [_clean(c) for c in row]
-            if len(cells) < 4:
+            if len(cells) < 4 or not cells[0].isdigit():
                 continue
-            if not cells[0].isdigit():
-                continue
-            row_num = cells[0]
-            customer_bc = cells[1]
-            our_code = cells[2]
-            tk_code = cells[3]
+            row_num, customer_bc, our_code, tk_code = cells[0], cells[1], cells[2], cells[3]
             if not tk_code and not our_code:
                 continue
             records.append(ShipmentRecord(
@@ -88,9 +57,7 @@ def _parse_dalli(tables: List[List[List[str]]], file_name: str, act_date: str) -
     for table in tables:
         for row in table:
             cells = [_clean(c) for c in row]
-            if len(cells) < 6:
-                continue
-            if not cells[0].isdigit():
+            if len(cells) < 6 or not cells[0].isdigit():
                 continue
             records.append(ShipmentRecord(
                 tk="Далли",
@@ -111,11 +78,8 @@ def _parse_cdek(tables: List[List[List[str]]], file_name: str, act_date: str) ->
     for table in tables:
         for row in table:
             cells = [_clean(c) for c in row]
-            if len(cells) < 7:
+            if len(cells) < 7 or not cells[0].isdigit():
                 continue
-            if not cells[0].isdigit():
-                continue
-            # В СДЭК "ALICESTORE-\n169324" после _clean может стать "ALICESTORE- 169324"
             our_code = cells[1].replace("- ", "-")
             records.append(ShipmentRecord(
                 tk="СДЭК",
@@ -137,9 +101,7 @@ def _parse_yandex(tables: List[List[List[str]]], file_name: str, act_date: str) 
     for table in tables:
         for row in table:
             cells = [_clean(c) for c in row]
-            if len(cells) < 6:
-                continue
-            if not cells[0].isdigit():
+            if len(cells) < 6 or not cells[0].isdigit():
                 continue
             records.append(ShipmentRecord(
                 tk="Яндекс",
@@ -181,7 +143,7 @@ def parse_pdf_file(file_path: str) -> FileParseResult:
             else:
                 return FileParseResult(
                     file_path, file_name, tk, act_date,
-                    error="Не удалось определить формат ТК (поддерживаются: 5 Пост, Далли, СДЭК, Яндекс)"
+                    error="Не удалось определить формат ТК (поддерживаются: 5 Пост, Далли, СДЭК, Яндекс)",
                 )
 
             unique_codes = len({r.tk_code for r in records if r.tk_code})

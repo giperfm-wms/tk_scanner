@@ -1,0 +1,225 @@
+import datetime
+from dataclasses import dataclass
+from typing import Dict, List, Optional, Set, Tuple
+
+from core.excel_io import search_in_archive
+from core.models import ReconciliationSession, ShipmentRecord
+
+
+@dataclass
+class ScanOutcome:
+    """Результат проверки одного отсканированного штрихкода."""
+    kind: str               # "ok" | "warn" | "error"
+    banner_title: str
+    banner_detail: str
+    log_entry: dict
+
+
+def normalize_scan_code(code: str) -> str:
+    key = code.strip().upper()
+    if key.startswith("[CDK]"):
+        return key[5:].strip()
+    return key
+
+
+def dalli_physical_codes(rec: ShipmentRecord) -> List[str]:
+    if rec.tk == "Далли" and rec.tk_code.endswith("__"):
+        base = rec.tk_code[:-2].upper()
+        cnt = int(rec.places) if rec.places.isdigit() and int(rec.places) > 0 else 1
+        return [f"{base}{i:02d}" for i in range(1, cnt + 1)]
+    return []
+
+
+class Reconciler:
+    """Индексация записей текущей сверки и обработка сканирований."""
+
+    def __init__(self) -> None:
+        self.records: List[ShipmentRecord] = []
+        self.index_tk: Dict[str, List[Tuple[int, ShipmentRecord]]] = {}
+        self.index_our: Dict[str, List[Tuple[int, ShipmentRecord]]] = {}
+        self.index_cust: Dict[str, List[Tuple[int, ShipmentRecord]]] = {}
+
+    @property
+    def unique_tk_count(self) -> int:
+        return len(self.index_tk)
+
+    def bind_records(self, records: List[ShipmentRecord]) -> None:
+        self.records = records
+        self.index_tk.clear()
+        self.index_our.clear()
+        self.index_cust.clear()
+        for idx, rec in enumerate(self.records, start=1):
+            if rec.tk_code:
+                self.index_tk.setdefault(rec.tk_code.upper(), []).append((idx, rec))
+            if rec.our_code:
+                self.index_our.setdefault(rec.our_code.upper(), []).append((idx, rec))
+            if rec.customer_barcode:
+                self.index_cust.setdefault(rec.customer_barcode.upper(), []).append((idx, rec))
+
+    def find_in_current(self, code: str, partial: bool) -> Optional[Tuple[int, ShipmentRecord, str]]:
+        key = normalize_scan_code(code)
+        if not key:
+            return None
+
+        if not partial:
+            hits = self.index_tk.get(key) or self.index_our.get(key) or self.index_cust.get(key)
+            if hits:
+                idx, rec = hits[0]
+                return (idx, rec, "")
+            for idx, rec in enumerate(self.records, start=1):
+                for phys in dalli_physical_codes(rec):
+                    if key == phys:
+                        return (idx, rec, phys)
+            return None
+
+        for idx, rec in enumerate(self.records, start=1):
+            fields = [rec.tk_code.upper(), rec.our_code.upper(), rec.customer_barcode.upper()]
+            if any(key in f for f in fields if f):
+                return (idx, rec, "")
+            for phys in dalli_physical_codes(rec):
+                if key in phys:
+                    return (idx, rec, phys)
+        return None
+
+    def process_scan(
+        self,
+        session: ReconciliationSession,
+        code: str,
+        partial: bool,
+        search_archive: bool,
+        archive_dir: str,
+    ) -> ScanOutcome:
+        now_str = datetime.datetime.now().strftime("%H:%M:%S")
+        mode_label = "По части" if partial else "Целый"
+
+        hit = self.find_in_current(code, partial=partial)
+        if hit:
+            row_idx, rec, matched_phys = hit
+            phys_codes = dalli_physical_codes(rec)
+            if phys_codes and len(phys_codes) > 1:
+                places_set = session.dalli_scanned_places.setdefault(row_idx, set())
+                places_set.add(matched_phys or code.upper())
+                scanned_cnt = len(places_set)
+                total_cnt = len(phys_codes)
+                if scanned_cnt < total_cnt:
+                    status_key = "ЧАСТИЧНО"
+                    status_disp = f"ЧАСТИЧНО ({scanned_cnt}/{total_cnt})"
+                    kind = "warn"
+                else:
+                    status_key = "НАЙДЕНО"
+                    status_disp = f"НАЙДЕНО ({scanned_cnt}/{total_cnt})"
+                    kind = "ok"
+            else:
+                status_key = "НАЙДЕНО"
+                status_disp = "НАЙДЕНО"
+                kind = "ok"
+
+            entry = {
+                "time": now_str,
+                "scanned": code,
+                "mode": mode_label,
+                "status": status_key,
+                "status_display": status_disp,
+                "dataset_row": row_idx,
+                "source": rec.source_file,
+                "record": rec,
+            }
+            session.scan_log.append(entry)
+            return ScanOutcome(
+                kind=kind,
+                banner_title=f"{status_disp} — ШК: {code}",
+                banner_detail=(
+                    f"ТК: {rec.tk}  •  Наш заказ: {rec.our_code or '-'}  •  "
+                    f"Строка №{row_idx}  •  Файл: {rec.source_file}"
+                ),
+                log_entry=entry,
+            )
+
+        if search_archive:
+            arch_matches = search_in_archive(archive_dir, code, partial=partial)
+            if arch_matches:
+                fname, row_idx, rec = arch_matches[0]
+                entry = {
+                    "time": now_str,
+                    "scanned": code,
+                    "mode": mode_label,
+                    "status": "В АРХИВЕ",
+                    "status_display": "В АРХИВЕ",
+                    "dataset_row": row_idx,
+                    "source": fname,
+                    "record": rec,
+                }
+                session.scan_log.append(entry)
+                return ScanOutcome(
+                    kind="warn",
+                    banner_title=f"НАЙДЕНО В АРХИВЕ — ШК: {code}",
+                    banner_detail=(
+                        f"Архив: {fname}  •  ТК: {rec.tk}  •  "
+                        f"Наш заказ: {rec.our_code or '-'}  •  Строка №{row_idx}"
+                    ),
+                    log_entry=entry,
+                )
+
+        entry = {
+            "time": now_str,
+            "scanned": code,
+            "mode": mode_label,
+            "status": "НЕ НАЙДЕНО",
+            "status_display": "НЕ НАЙДЕНО",
+            "dataset_row": "-",
+            "source": "-",
+            "record": None,
+        }
+        session.scan_log.append(entry)
+        return ScanOutcome(
+            kind="error",
+            banner_title=f"НЕ НАЙДЕНО — ШК: {code}",
+            banner_detail="Код отсутствует в текущей сверке.",
+            log_entry=entry,
+        )
+
+    def build_reverse_rows(
+        self,
+        scan_log: List[dict],
+        dalli_scanned_places: Dict[int, Set[str]],
+    ) -> List[Tuple[tuple, str]]:
+        """Формирует строки обратной сверки (весь датасет): [(values_tuple, tag)]."""
+        found_times: Dict[int, str] = {}
+        for e in scan_log:
+            if e.get("status") in ("НАЙДЕНО", "ЧАСТИЧНО") and isinstance(e.get("dataset_row"), int):
+                found_times.setdefault(e["dataset_row"], e.get("time", ""))
+
+        rows: List[Tuple[tuple, str]] = []
+        for idx, rec in enumerate(self.records, start=1):
+            is_dalli_multi = (
+                rec.tk == "Далли"
+                and rec.tk_code.endswith("__")
+                and rec.places.isdigit()
+                and int(rec.places) > 1
+            )
+            if is_dalli_multi:
+                total_places = int(rec.places)
+                scanned_cnt = len(dalli_scanned_places.get(idx, set()))
+                if scanned_cnt >= total_places:
+                    status, tag = f"НАЙДЕНО ({scanned_cnt}/{total_places})", "found"
+                elif scanned_cnt > 0:
+                    status, tag = f"ЧАСТИЧНО ({scanned_cnt}/{total_places})", "partial_dalli"
+                else:
+                    status, tag = f"НЕ НАЙДЕНО (0/{total_places})", "missing"
+            else:
+                if idx in found_times:
+                    status, tag = "НАЙДЕНО", "found"
+                else:
+                    status, tag = "НЕ НАЙДЕНО", "missing"
+
+            values = (
+                found_times.get(idx, "-"),
+                rec.tk_code,
+                status,
+                rec.tk,
+                rec.our_code or "-",
+                idx,
+                rec.source_file,
+            )
+            rows.append((values, tag))
+        return rows

@@ -7,11 +7,13 @@ import serial.tools.list_ports
 def list_available_ports() -> List[str]:
     """Возвращает список доступных COM-портов, приоритет COM1..COM3 в начале."""
     ports = [p.device for p in serial.tools.list_ports.comports()]
+
     def _sort_key(dev: str):
         upper = dev.upper()
         if upper.startswith("COM") and upper[3:].isdigit():
             return (0, int(upper[3:]), dev)
         return (1, 0, dev)
+
     return sorted(ports, key=_sort_key)
 
 
@@ -63,7 +65,7 @@ class ComScanner:
                 if not chunk:
                     continue
                 for b in chunk:
-                    if b in (10, 13):  # \n или \r
+                    if b in (10, 13):
                         if buf:
                             code = buf.decode("utf-8", errors="replace").strip()
                             buf.clear()
