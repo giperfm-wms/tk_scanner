@@ -544,6 +544,7 @@ class WorkspacePanel(tk.Frame):
         self,
         scan_log: List[dict],
         reverse_rows: List[Tuple[tuple, str]],
+        highlight_dataset_row: Optional[int] = None,
     ) -> None:
         for item in self.tree_log.get_children():
             self.tree_log.delete(item)
@@ -577,7 +578,19 @@ class WorkspacePanel(tk.Frame):
         for item in self.tree_reverse.get_children():
             self.tree_reverse.delete(item)
         for values, tag in reverse_rows:
-            self.tree_reverse.insert("", "end", values=values, tags=(tag,))
+            # values[5] — № строки в датасете (1-based int)
+            row_iid = str(values[5]) if len(values) > 5 else ""
+            if row_iid and not self.tree_reverse.exists(row_iid):
+                self.tree_reverse.insert("", "end", iid=row_iid, values=values, tags=(tag,))
+            else:
+                self.tree_reverse.insert("", "end", values=values, tags=(tag,))
+
+        if highlight_dataset_row is not None:
+            target_iid = str(highlight_dataset_row)
+            if self.tree_reverse.exists(target_iid):
+                self.tree_reverse.selection_set(target_iid)
+                self.tree_reverse.focus(target_iid)
+                self.tree_reverse.see(target_iid)
 
         self.tabs.set_label("reverse", f"Последовательная сверка ({len(reverse_rows)})")
         self.tabs.set_label("log", f"Журнал сканирования ({len(scan_log)})")

@@ -13,6 +13,7 @@ class ScanOutcome:
     banner_title: str
     banner_detail: str
     log_entry: dict
+    dataset_row: Optional[int] = None
 
 
 def normalize_scan_code(code: str) -> str:
@@ -143,7 +144,33 @@ class Reconciler:
             phys_codes = dalli_physical_codes(rec)
             if phys_codes and len(phys_codes) > 1:
                 places_set = session.dalli_scanned_places.setdefault(row_idx, set())
-                places_set.add(matched_phys or code.upper())
+                phys_key = (matched_phys or code).upper()
+                if phys_key in places_set:
+                    scanned_cnt = len(places_set)
+                    total_cnt = len(phys_codes)
+                    entry = {
+                        "time": now_str,
+                        "scanned": code,
+                        "mode": mode_label,
+                        "status": "ПОВТОР",
+                        "status_display": f"ПОВТОР ({scanned_cnt}/{total_cnt})",
+                        "dataset_row": row_idx,
+                        "source": rec.source_file,
+                        "record": rec,
+                    }
+                    session.scan_log.append(entry)
+                    return ScanOutcome(
+                        kind="error",
+                        banner_title=f"ПОВТОР СКАНИРОВАНИЯ — ШК: {code}",
+                        banner_detail=(
+                            f"Уже есть в списке (место {phys_key}, {scanned_cnt}/{total_cnt})  •  "
+                            f"ТК: {rec.tk}  •  Наш заказ: {rec.our_code or '-'}  •  Строка №{row_idx}"
+                        ),
+                        log_entry=entry,
+                        dataset_row=row_idx,
+                    )
+
+                places_set.add(phys_key)
                 scanned_cnt = len(places_set)
                 total_cnt = len(phys_codes)
                 if scanned_cnt < total_cnt:
@@ -155,6 +182,37 @@ class Reconciler:
                     status_disp = f"НАЙДЕНО ({scanned_cnt}/{total_cnt})"
                     kind = "ok"
             else:
+                prev_time = next(
+                    (
+                        e.get("time", "")
+                        for e in session.scan_log
+                        if e.get("status") == "НАЙДЕНО" and e.get("dataset_row") == row_idx
+                    ),
+                    None,
+                )
+                if prev_time is not None:
+                    entry = {
+                        "time": now_str,
+                        "scanned": code,
+                        "mode": mode_label,
+                        "status": "ПОВТОР",
+                        "status_display": "ПОВТОР",
+                        "dataset_row": row_idx,
+                        "source": rec.source_file,
+                        "record": rec,
+                    }
+                    session.scan_log.append(entry)
+                    return ScanOutcome(
+                        kind="error",
+                        banner_title=f"ПОВТОР СКАНИРОВАНИЯ — ШК: {code}",
+                        banner_detail=(
+                            f"Уже есть в списке (отсканирован в {prev_time})  •  "
+                            f"ТК: {rec.tk}  •  Наш заказ: {rec.our_code or '-'}  •  Строка №{row_idx}"
+                        ),
+                        log_entry=entry,
+                        dataset_row=row_idx,
+                    )
+
                 status_key = "НАЙДЕНО"
                 status_disp = "НАЙДЕНО"
                 kind = "ok"
@@ -178,6 +236,7 @@ class Reconciler:
                     f"Строка №{row_idx}  •  Файл: {rec.source_file}"
                 ),
                 log_entry=entry,
+                dataset_row=row_idx,
             )
 
         if search_archive:

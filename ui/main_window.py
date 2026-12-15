@@ -312,7 +312,7 @@ class TkScannerWindow:
         if self.settings.auto_focus_input:
             self.workspace.focus_scan_input()
 
-    def _refresh_workspace_tables(self) -> None:
+    def _refresh_workspace_tables(self, highlight_dataset_row: Optional[int] = None) -> None:
         if self.current_session is None:
             self.workspace.refresh_tables([], [])
             self.workspace.update_progress(0, 0)
@@ -324,7 +324,11 @@ class TkScannerWindow:
             self.current_session.dalli_scanned_places,
             date_filter=date_filter,
         )
-        self.workspace.refresh_tables(self.current_session.scan_log, reverse_rows)
+        self.workspace.refresh_tables(
+            self.current_session.scan_log,
+            reverse_rows,
+            highlight_dataset_row=highlight_dataset_row,
+        )
         self.workspace.refresh_files(self.current_session, os.path.exists)
         found, total = self.reconciler.get_filtered_progress(
             self.current_session.scan_log,
@@ -605,7 +609,7 @@ class TkScannerWindow:
         )
         self.workspace.banner.set_status(outcome.kind, outcome.banner_title, outcome.banner_detail)
         self._play_outcome_sound(outcome.kind)
-        self._refresh_workspace_tables()
+        self._refresh_workspace_tables(highlight_dataset_row=outcome.dataset_row)
         self._persist_current()
 
     def _export_log(self) -> None:
