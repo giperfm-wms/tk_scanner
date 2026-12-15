@@ -377,7 +377,28 @@ class AppTheme:
         st.configure("TRadiobutton", background=c["bg_card"], foreground=c["text_primary"], font=(self.font_ui, 9), padding=(2, 3))
         st.map("TRadiobutton", background=[("active", c["bg_card"])])
 
-        # Выпадающие списки
+        # Выпадающие списки (светлые карточки и тёмная шапка)
+        st.configure(
+            "TCombobox",
+            fieldbackground="#FFFFFF",
+            background=c["bg_subtle"],
+            foreground=c["text_primary"],
+            arrowcolor=c["blue"],
+            bordercolor=c["border"],
+            lightcolor=c["border"],
+            darkcolor=c["border"],
+            padding=(self.px(8), self.px(5)),
+            font=(self.font_ui, 9),
+        )
+        st.map(
+            "TCombobox",
+            fieldbackground=[("readonly", "#FFFFFF"), ("disabled", c["bg_subtle"])],
+            foreground=[("readonly", c["text_primary"]), ("disabled", c["text_muted"])],
+            selectbackground=[("readonly", "#FFFFFF")],
+            selectforeground=[("readonly", c["text_primary"])],
+            background=[("active", c["bg_hover"])],
+        )
+
         st.configure(
             "Dark.TCombobox",
             fieldbackground=c["bg_dark_elevated"],

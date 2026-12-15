@@ -62,7 +62,6 @@ class SettingsDialog(tk.Toplevel):
         self.configure(bg=self.c["bg_page"])
         self.resizable(False, False)
         self.transient(parent)
-        self.grab_set()
 
         # Локальные переменные формы
         self.var_sound_enabled = tk.BooleanVar(value=settings.sound_enabled)
@@ -75,10 +74,11 @@ class SettingsDialog(tk.Toplevel):
         self.var_baudrate = tk.StringVar(value=str(settings.com_baudrate))
         self.var_auto_focus = tk.BooleanVar(value=settings.auto_focus_input)
         self.var_show_closed = tk.BooleanVar(value=settings.show_closed_on_start)
-        self.var_port = tk.StringVar(value=current_port)
+        self.var_port = tk.StringVar(value=current_port or "")
 
-        self._build_ui(ports, is_connected)
+        self._build_ui(ports or [], is_connected)
         self._center_over_parent(parent)
+        self.grab_set()
 
     def _center_over_parent(self, parent: tk.Tk) -> None:
         self.update_idletasks()
@@ -196,48 +196,52 @@ class SettingsDialog(tk.Toplevel):
         comb = card_com.body
         comb.columnconfigure(1, weight=1)
 
-        self.lbl_com_state = tk.Label(
-            comb,
-            text=f"Состояние: {'Подключен (' + current_port + ')' if is_connected else 'Отключен'}",
-            bg=c["bg_card"],
-            fg=c["ok_fg"] if is_connected else c["text_secondary"],
-            font=(t.font_ui, 9, "bold"),
-            anchor="w",
-        )
-        self.lbl_com_state.grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, t.px(6)))
+        try:
+            port_disp = current_port or "не выбран"
+            self.lbl_com_state = tk.Label(
+                comb,
+                text=f"Состояние: {'Подключен (' + port_disp + ')' if is_connected else 'Отключен'}",
+                bg=c["bg_card"],
+                fg=c["ok_fg"] if is_connected else c["text_secondary"],
+                font=(t.font_ui, 9, "bold"),
+                anchor="w",
+            )
+            self.lbl_com_state.grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, t.px(6)))
 
-        ttk.Label(comb, text="COM-порт:").grid(row=1, column=0, sticky="w", padx=(0, t.px(8)))
-        self.cmb_port = ttk.Combobox(
-            comb, textvariable=self.var_port, values=ports, state="readonly", width=14
-        )
-        self.cmb_port.grid(row=1, column=1, sticky="ew", padx=(0, t.px(6)))
+            ttk.Label(comb, text="COM-порт:").grid(row=1, column=0, sticky="w", padx=(0, t.px(8)))
+            self.cmb_port = ttk.Combobox(
+                comb, textvariable=self.var_port, values=ports, state="readonly", width=12
+            )
+            self.cmb_port.grid(row=1, column=1, sticky="ew", padx=(0, t.px(6)))
 
-        com_btns = tk.Frame(comb, bg=c["bg_card"])
-        com_btns.grid(row=1, column=2, sticky="e")
-        ttk.Button(com_btns, text="Обновить", command=self._refresh_ports).pack(side="left", padx=(0, t.px(4)))
-        self.btn_com_toggle = ttk.Button(
-            com_btns,
-            text="Отключить" if is_connected else "Подключить",
-            command=lambda: self._toggle_com(is_connected),
-        )
-        self.btn_com_toggle.pack(side="left")
+            com_btns = tk.Frame(comb, bg=c["bg_card"])
+            com_btns.grid(row=1, column=2, sticky="e")
+            ttk.Button(com_btns, text="Обновить", command=self._refresh_ports).pack(side="left", padx=(0, t.px(4)))
+            self.btn_com_toggle = ttk.Button(
+                com_btns,
+                text="Отключить" if is_connected else "Подключить",
+                command=lambda: self._toggle_com(is_connected),
+            )
+            self.btn_com_toggle.pack(side="left")
 
-        ttk.Label(comb, text="Скорость (baudrate):").grid(
-            row=2, column=0, sticky="w", padx=(0, t.px(8)), pady=(t.px(6), 0)
-        )
-        ttk.Combobox(
-            comb,
-            textvariable=self.var_baudrate,
-            values=["9600", "19200", "38400", "57600", "115200"],
-            state="readonly",
-            width=14,
-        ).grid(row=2, column=1, sticky="ew", pady=(t.px(6), 0))
+            ttk.Label(comb, text="Скорость:").grid(
+                row=2, column=0, sticky="w", padx=(0, t.px(8)), pady=(t.px(6), 0)
+            )
+            ttk.Combobox(
+                comb,
+                textvariable=self.var_baudrate,
+                values=["9600", "19200", "38400", "57600", "115200"],
+                state="readonly",
+                width=12,
+            ).grid(row=2, column=1, sticky="ew", pady=(t.px(6), 0))
 
-        ttk.Checkbutton(
-            comb,
-            text="Автоподключение к первому порту при запуске",
-            variable=self.var_auto_connect,
-        ).grid(row=3, column=0, columnspan=3, sticky="w", pady=(t.px(8), 0))
+            ttk.Checkbutton(
+                comb,
+                text="Автоподключение при запуске",
+                variable=self.var_auto_connect,
+            ).grid(row=3, column=0, columnspan=3, sticky="w", pady=(t.px(8), 0))
+        except Exception as exc:
+            tk.Label(comb, text=f"Ошибка COM-блока: {exc}", bg=c["bg_card"], fg=c["err_fg"]).grid(row=0, column=0, sticky="w")
 
         # === 4. Правая колонка: Дисклеймер и сброс ===
         card_sys = CardFrame(wrap, t, title="Информация и сброс данных", padding=(12, 10))
