@@ -74,7 +74,7 @@ def _detect_tk_and_date(first_page_text: str, file_name: str) -> Tuple[str, str]
         or "ЛОГСИС" in file_name.upper()
         or ("НОМЕР МЕСТА" in text_upper and _LOGSIS_CODE_RE.search(first_page_text))
     ):
-        return "Logsis", act_date
+        return "Логсис", act_date
     return "Неизвестная ТК", act_date
 
 
@@ -170,22 +170,22 @@ def _parse_yandex(tables: List[List[List[str]]], file_name: str, act_date: str) 
 
 
 def _detect_logsis_columns(header_cells: List[str]) -> Dict[str, int]:
-    """Определяет индексы колонок в таблице Logsis по заголовкам."""
+    """Определяет индексы колонок в таблице Логсис по заголовкам."""
     mapping: Dict[str, int] = {}
     for idx, raw in enumerate(header_cells):
         h = raw.lower()
         if not h:
             continue
-        if "номер места" in h or (h == "место") or ("штрих" in h and "мест" in h):
+        if "номер места" in h or ("штрих" in h and "мест" in h):
             mapping["place"] = idx
+        elif h == "место" or ("кол" in h and "мест" in h):
+            mapping.setdefault("places", idx)
         elif "дата" in h:
             mapping.setdefault("date", idx)
-        elif ("заказ" in h or "им" in h or "клиент" in h or "принципал" in h) and "мест" not in h:
+        elif "принципал" in h or (("заказ" in h or "им" in h or "клиент" in h) and "мест" not in h and "ценност" not in h):
             mapping.setdefault("our", idx)
-        elif ("отправлен" in h or "наклад" in h or "трек" in h) and "place" not in mapping:
-            mapping.setdefault("tk", idx)
-        elif "кол" in h and "мест" in h:
-            mapping.setdefault("places", idx)
+        elif "агент" in h or "отправлен" in h or "наклад" in h or "трек" in h:
+            mapping.setdefault("agent", idx)
         elif "вес" in h:
             mapping.setdefault("weight", idx)
         elif "ценност" in h or "стоимост" in h:
@@ -201,7 +201,7 @@ def _parse_logsis(
     file_name: str,
     act_date: str,
 ) -> List[ShipmentRecord]:
-    """Парсит акт ТК Logsis по столбцу «Номер места» (LG5834-64296, LG5834-64401-1 / -2)."""
+    """Парсит акт ТК Логсис по столбцу «Номер места» (LG5834-64296, LG5834-64381-1 / -2)."""
     records: List[ShipmentRecord] = []
     col_map: Dict[str, int] = {}
     seq = 1
@@ -219,14 +219,19 @@ def _parse_logsis(
                     col_map = detected
                 continue
 
-            # Ищем код(ы) места в столбце "Номер места" или по всей строке
             place_cell = cells[col_map["place"]] if "place" in col_map and col_map["place"] < len(cells) else ""
             place_codes = _LOGSIS_CODE_RE.findall(place_cell)
             if not place_codes:
-                for c in cells:
+                # Если в ячейке "Номер места" пусто — ищем по строке (исключая колонку "Номер агента", если есть)
+                agent_idx = col_map.get("agent")
+                for idx_c, c in enumerate(cells):
+                    if idx_c == agent_idx:
+                        continue
                     found = _LOGSIS_CODE_RE.findall(c)
                     if found:
                         place_codes.extend(found)
+                if not place_codes and agent_idx is not None and agent_idx < len(cells):
+                    place_codes = _LOGSIS_CODE_RE.findall(cells[agent_idx])
 
             if not place_codes and not (cells[0].isdigit() and place_cell):
                 continue
@@ -260,7 +265,7 @@ def _parse_logsis(
 
             for p_code in place_codes:
                 records.append(ShipmentRecord(
-                    tk="Logsis",
+                    tk="Логсис",
                     source_file=file_name,
                     act_date=act_date,
                     row_num=row_num,
@@ -283,18 +288,19 @@ def _parse_logsis(
             row_date = normalize_date_str(line) or act_date
             m_our = re.search(r"\b(ALICESTORE-[\w-]+)\b", line, re.IGNORECASE)
             our_code = m_our.group(1) if m_our else ""
-            for p_code in codes:
-                records.append(ShipmentRecord(
-                    tk="Logsis",
-                    source_file=file_name,
-                    act_date=act_date,
-                    row_num=str(seq),
-                    tk_code=p_code.strip(),
-                    our_code=our_code,
-                    places="1",
-                    order_date=row_date,
-                ))
-                seq += 1
+            # В текстовой строке Логсис идут: # Номер_агента Номер_принципала Номер_места ...
+            p_code = codes[-1]
+            records.append(ShipmentRecord(
+                tk="Логсис",
+                source_file=file_name,
+                act_date=act_date,
+                row_num=str(seq),
+                tk_code=p_code.strip(),
+                our_code=our_code,
+                places="1",
+                order_date=row_date,
+            ))
+            seq += 1
 
     return records
 
@@ -324,12 +330,12 @@ def parse_pdf_file(file_path: str) -> FileParseResult:
                 records = _parse_cdek(all_tables, file_name, act_date)
             elif tk == "Яндекс":
                 records = _parse_yandex(all_tables, file_name, act_date)
-            elif tk == "Logsis":
+            elif tk == "Логсис":
                 records = _parse_logsis(all_tables, "\n".join(page_texts), file_name, act_date)
             else:
                 return FileParseResult(
                     file_path, file_name, tk, act_date,
-                    error="Не удалось определить формат ТК (поддерживаются: 5 Пост, Далли, СДЭК, Яндекс, Logsis)",
+                    error="Не удалось определить формат ТК (поддерживаются: 5 Пост, Далли, СДЭК, Яндекс, Логсис)",
                 )
 
             unique_codes = len({r.tk_code for r in records if r.tk_code})
