@@ -22,6 +22,17 @@ def format_short_dt(iso_str: Optional[str]) -> str:
         return iso_str
 
 
+def format_full_dt(iso_str: Optional[str]) -> str:
+    """Форматирует ISO-дату в dd.mm.yyyy HH:MM."""
+    if not iso_str:
+        return "—"
+    try:
+        dt = datetime.datetime.fromisoformat(iso_str)
+        return dt.strftime("%d.%m.%Y %H:%M")
+    except Exception:
+        return iso_str
+
+
 @dataclass
 class ShipmentRecord:
     tk: str

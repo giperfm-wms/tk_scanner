@@ -6,7 +6,7 @@ from ui.theme import AppTheme
 
 
 class HeaderBar(tk.Frame):
-    """Верхняя брендированная шапка giper.fm с управлением COM-сканером."""
+    """Верхняя брендированная шапка giper.fm с управлением COM-сканером, звуком и настройками."""
 
     def __init__(
         self,
@@ -16,6 +16,8 @@ class HeaderBar(tk.Frame):
         test_mode_var: tk.BooleanVar,
         on_refresh_ports: Callable[[], None],
         on_toggle_connect: Callable[[], None],
+        on_toggle_sound: Callable[[], None],
+        on_open_settings: Callable[[], None],
     ) -> None:
         c = theme.colors
         super().__init__(parent, bg=c["bg_dark"], bd=0)
@@ -60,7 +62,7 @@ class HeaderBar(tk.Frame):
             font=(theme.font_ui, 10),
         ).pack(side="left", padx=(theme.px(10), 0))
 
-        # --- Правая часть: COM-сканер ---
+        # --- Правая часть: COM-сканер + Звук + Настройки ---
         controls = tk.Frame(self, bg=c["bg_dark"])
         controls.grid(row=0, column=2, sticky="e", padx=theme.px(16), pady=theme.px(10))
 
@@ -110,7 +112,46 @@ class HeaderBar(tk.Frame):
             text="Тест сканера",
             variable=test_mode_var,
             style="Dark.TCheckbutton",
-        ).pack(side="left")
+        ).pack(side="left", padx=(0, theme.px(12)))
+
+        tk.Frame(controls, bg="#3F3F46", width=1, height=theme.px(22)).pack(
+            side="left", padx=(0, theme.px(10))
+        )
+
+        # Кнопка переключения звука (векторная иконка)
+        self.btn_sound = tk.Label(
+            controls,
+            bg=c["bg_dark_elevated"],
+            fg="#FFFFFF",
+            padx=theme.px(8),
+            pady=theme.px(5),
+            cursor="hand2",
+        )
+        self.btn_sound.pack(side="left", padx=(0, theme.px(6)))
+        self.btn_sound.bind("<Button-1>", lambda _e: on_toggle_sound())
+        self.set_sound_state(True)
+
+        # Кнопка настроек (векторная шестерёнка)
+        gear_img = theme.get_settings_icon()
+        self.btn_settings = tk.Label(
+            controls,
+            image=gear_img if gear_img else None,
+            text="" if gear_img else "Настройки",
+            bg=c["bg_dark_elevated"],
+            fg="#FFFFFF",
+            padx=theme.px(8),
+            pady=theme.px(5),
+            cursor="hand2",
+        )
+        self.btn_settings.pack(side="left")
+        self.btn_settings.bind("<Button-1>", lambda _e: on_open_settings())
+
+    def set_sound_state(self, enabled: bool) -> None:
+        img = self.theme.get_sound_icon(enabled)
+        if img is not None:
+            self.btn_sound.config(image=img, text="")
+        else:
+            self.btn_sound.config(text="Звук: ВКЛ" if enabled else "Звук: ВЫКЛ")
 
     def set_ports(self, ports: List[str]) -> None:
         self.cmb_ports["values"] = ports

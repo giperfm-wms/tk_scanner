@@ -101,12 +101,32 @@ class SessionManager:
         self.save_state()
         return self.get_active_session()
 
-    def list_sessions(self, include_closed: bool = True) -> List[ReconciliationSession]:
+    def list_sessions(
+        self,
+        include_closed: bool = True,
+        sort_by: str = "date",
+        sort_desc: bool = True,
+    ) -> List[ReconciliationSession]:
         items = list(self.sessions.values())
         if not include_closed:
             items = [s for s in items if not s.is_closed]
-        # Стабильный порядок: активные сверху по дате создания (новые выше), закрытые ниже
-        items.sort(key=lambda s: (1 if s.is_closed else 0, -(self._parse_ts(s.created_at)), s.session_id))
+
+        if sort_by == "tk":
+            items.sort(
+                key=lambda s: ((s.tk or "").lower(), -(self._parse_ts(s.created_at)), s.session_id),
+                reverse=sort_desc,
+            )
+        elif sort_by == "status":
+            order_map = {"Открыта": 0, "В работе": 1, "Готово": 2, "Закрыта": 3}
+            items.sort(
+                key=lambda s: (order_map.get(s.get_status_label(), 9), -(self._parse_ts(s.created_at)), s.session_id),
+                reverse=sort_desc,
+            )
+        else:
+            items.sort(
+                key=lambda s: (self._parse_ts(s.created_at), s.session_id),
+                reverse=sort_desc,
+            )
         return items
 
     @staticmethod
@@ -267,3 +287,21 @@ class SessionManager:
             else:
                 self.active_session_id = None
             self.save_state()
+
+    def clear_all(self) -> None:
+        """Полный сброс: удаляет все сверки и состояние с диска."""
+        self.sessions.clear()
+        self.active_session_id = None
+        self.ui_state = {}
+        if os.path.isdir(self.sessions_dir):
+            for fname in os.listdir(self.sessions_dir):
+                if fname.startswith("session_") and fname.endswith(".json"):
+                    try:
+                        os.remove(os.path.join(self.sessions_dir, fname))
+                    except Exception:
+                        pass
+        if os.path.exists(self.state_path):
+            try:
+                os.remove(self.state_path)
+            except Exception:
+                pass

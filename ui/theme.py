@@ -157,6 +157,96 @@ class AppTheme:
             except Exception:
                 return None
 
+    def get_sound_icon(self, enabled: bool) -> Optional[object]:
+        """Возвращает векторную иконку динамика (вкл/выкл) без emoji."""
+        key = f"icon_sound_{'on' if enabled else 'off'}"
+        if key in self._images:
+            return self._images[key]
+        try:
+            from PIL import Image, ImageDraw, ImageTk
+        except Exception:
+            return None
+
+        sz = max(18, self.px(18))
+        hi = sz * 2
+        im = Image.new("RGBA", (hi, hi), (0, 0, 0, 0))
+        d = ImageDraw.Draw(im)
+        col = self.colors["lime"] if enabled else "#9CA3AF"
+
+        # Корпус динамика + диффузор
+        d.polygon(
+            [(6, 13), (12, 13), (20, 6), (20, 30), (12, 23), (6, 23)],
+            fill=col,
+        )
+        if enabled:
+            d.arc([20, 10, 29, 26], start=-55, end=55, fill=col, width=3)
+            d.arc([22, 6, 34, 30], start=-55, end=55, fill=col, width=3)
+        else:
+            d.line([(23, 12), (32, 24)], fill="#FF6B6B", width=3)
+            d.line([(32, 12), (23, 24)], fill="#FF6B6B", width=3)
+
+        photo = ImageTk.PhotoImage(im.resize((sz, sz), Image.LANCZOS))
+        self._images[key] = photo
+        return photo
+
+    def get_settings_icon(self) -> Optional[object]:
+        """Возвращает векторную иконку шестерёнки без emoji."""
+        key = "icon_settings"
+        if key in self._images:
+            return self._images[key]
+        try:
+            import math
+            from PIL import Image, ImageDraw, ImageTk
+        except Exception:
+            return None
+
+        sz = max(18, self.px(18))
+        hi = sz * 2
+        im = Image.new("RGBA", (hi, hi), (0, 0, 0, 0))
+        d = ImageDraw.Draw(im)
+        col = "#E5E7EB"
+        cx, cy = hi / 2, hi / 2
+
+        for i in range(8):
+            ang = math.radians(i * 45)
+            x1 = cx + math.cos(ang) * (hi * 0.28)
+            y1 = cy + math.sin(ang) * (hi * 0.28)
+            x2 = cx + math.cos(ang) * (hi * 0.42)
+            y2 = cy + math.sin(ang) * (hi * 0.42)
+            d.line([(x1, y1), (x2, y2)], fill=col, width=max(4, hi // 7))
+
+        r_out = hi * 0.30
+        r_in = hi * 0.14
+        d.ellipse([cx - r_out, cy - r_out, cx + r_out, cy + r_out], fill=col)
+        d.ellipse([cx - r_in, cy - r_in, cx + r_in, cy + r_in], fill=self.colors["bg_dark"])
+
+        photo = ImageTk.PhotoImage(im.resize((sz, sz), Image.LANCZOS))
+        self._images[key] = photo
+        return photo
+
+    def get_info_icon(self) -> Optional[object]:
+        """Возвращает векторную иконку информации (i)."""
+        key = "icon_info"
+        if key in self._images:
+            return self._images[key]
+        try:
+            from PIL import Image, ImageDraw, ImageTk
+        except Exception:
+            return None
+
+        sz = max(16, self.px(16))
+        hi = sz * 2
+        im = Image.new("RGBA", (hi, hi), (0, 0, 0, 0))
+        d = ImageDraw.Draw(im)
+        col = self.colors["blue"]
+        d.ellipse([2, 2, hi - 3, hi - 3], outline=col, width=3)
+        d.ellipse([hi // 2 - 2, 7, hi // 2 + 2, 11], fill=col)
+        d.line([(hi // 2, 14), (hi // 2, hi - 8)], fill=col, width=3)
+
+        photo = ImageTk.PhotoImage(im.resize((sz, sz), Image.LANCZOS))
+        self._images[key] = photo
+        return photo
+
     def _install_custom_indicators(self) -> None:
         """Рисует сглаженные чекбоксы и радиокнопки под текущий масштаб экрана."""
         try:

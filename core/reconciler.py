@@ -43,6 +43,50 @@ class Reconciler:
     def unique_tk_count(self) -> int:
         return len(self.index_tk)
 
+    @staticmethod
+    def record_date(rec: ShipmentRecord) -> str:
+        return (rec.order_date or rec.act_date or "").strip()
+
+    def get_available_dates(self) -> List[str]:
+        """Возвращает отсортированный список уникальных дат отгрузки из записей."""
+        dates = {self.record_date(r) for r in self.records if self.record_date(r)}
+
+        def _sort_key(d: str):
+            parts = d.split(".")
+            if len(parts) == 3 and all(p.isdigit() for p in parts):
+                return (0, int(parts[2]), int(parts[1]), int(parts[0]), d)
+            return (1, 0, 0, 0, d)
+
+        return sorted(dates, key=_sort_key)
+
+    def get_filtered_progress(
+        self,
+        scan_log: List[dict],
+        date_filter: Optional[str] = None,
+    ) -> Tuple[int, int]:
+        """Возвращает (найдено, всего) с учётом фильтра по дню отгрузки."""
+        if not date_filter:
+            total = len(self.records)
+            found_rows = {
+                e["dataset_row"]
+                for e in scan_log
+                if e.get("status") == "НАЙДЕНО" and isinstance(e.get("dataset_row"), int)
+            }
+            return len(found_rows), total
+
+        target_indices = {
+            idx for idx, r in enumerate(self.records, start=1)
+            if self.record_date(r) == date_filter
+        }
+        found_rows = {
+            e["dataset_row"]
+            for e in scan_log
+            if e.get("status") == "НАЙДЕНО"
+            and isinstance(e.get("dataset_row"), int)
+            and e["dataset_row"] in target_indices
+        }
+        return len(found_rows), len(target_indices)
+
     def bind_records(self, records: List[ShipmentRecord]) -> None:
         self.records = records
         self.index_tk.clear()
@@ -182,8 +226,9 @@ class Reconciler:
         self,
         scan_log: List[dict],
         dalli_scanned_places: Dict[int, Set[str]],
+        date_filter: Optional[str] = None,
     ) -> List[Tuple[tuple, str]]:
-        """Формирует строки обратной сверки (весь датасет): [(values_tuple, tag)]."""
+        """Формирует строки последовательной сверки: [(values_tuple, tag)]."""
         found_times: Dict[int, str] = {}
         for e in scan_log:
             if e.get("status") in ("НАЙДЕНО", "ЧАСТИЧНО") and isinstance(e.get("dataset_row"), int):
@@ -191,6 +236,8 @@ class Reconciler:
 
         rows: List[Tuple[tuple, str]] = []
         for idx, rec in enumerate(self.records, start=1):
+            if date_filter and self.record_date(rec) != date_filter:
+                continue
             is_dalli_multi = (
                 rec.tk == "Далли"
                 and rec.tk_code.endswith("__")

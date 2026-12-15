@@ -2,7 +2,7 @@ import tkinter as tk
 from tkinter import ttk
 from typing import Callable, Dict, List, Optional, Tuple
 
-from core.models import ReconciliationSession, ShipmentRecord
+from core.models import ReconciliationSession, ShipmentRecord, format_full_dt
 from ui.theme import AppTheme
 from ui.widgets import (
     CardFrame,
@@ -14,7 +14,9 @@ from ui.widgets import (
 
 
 class WorkspacePanel(tk.Frame):
-    """Правая рабочая область: ввод ШК, баннер результата, вкладки и прогресс сверки."""
+    """Правая рабочая область: метаданные сверки, ввод ШК, фильтр даты, вкладки и прогресс."""
+
+    ALL_DATES_LABEL = "Все даты"
 
     def __init__(
         self,
@@ -23,7 +25,7 @@ class WorkspacePanel(tk.Frame):
         root: tk.Tk,
         manual_code_var: tk.StringVar,
         search_mode_var: tk.StringVar,
-        search_archive_var: tk.BooleanVar,
+        date_filter_var: tk.StringVar,
         on_submit_code: Callable[[], None],
         on_append_pdf: Callable[[], None],
         on_save_excel: Callable[[], None],
@@ -31,6 +33,7 @@ class WorkspacePanel(tk.Frame):
         on_open_pdf: Callable[[str], None],
         on_export_log: Callable[[], None],
         on_export_final: Callable[[], None],
+        on_date_filter_change: Callable[[], None],
     ) -> None:
         c = theme.colors
         super().__init__(parent, bg=c["bg_page"])
@@ -38,6 +41,7 @@ class WorkspacePanel(tk.Frame):
         self.root = root
         self._on_open_pdf = on_open_pdf
         self._file_paths_by_iid: Dict[str, str] = {}
+        self.date_filter_var = date_filter_var
 
         self.columnconfigure(0, weight=1)
         self.rowconfigure(1, weight=1)
@@ -60,20 +64,62 @@ class WorkspacePanel(tk.Frame):
         body_top = top_card.body
         body_top.columnconfigure(1, weight=1)
 
-        # Метаданные текущей сверки
-        self.lbl_session_meta = tk.Label(
+        # --- Панель метаданных сверки (без точек, чистые блоки + Начата / Завершена) ---
+        meta_box = tk.Frame(
             body_top,
-            text="Сверка не выбрана. Нажмите «+ Новая сверка (PDF)» слева.",
-            bg=c["bg_card"],
-            fg=c["text_secondary"],
-            font=(theme.font_ui, 9),
-            anchor="w",
+            bg=c["bg_subtle"],
+            highlightbackground=c["border"],
+            highlightthickness=1,
+            padx=theme.px(10),
+            pady=theme.px(7),
         )
-        self.lbl_session_meta.grid(
-            row=0, column=0, columnspan=3, sticky="ew", pady=(0, theme.px(8))
-        )
+        meta_box.grid(row=0, column=0, columnspan=3, sticky="ew", pady=(0, theme.px(10)))
 
-        # Ряд ввода штрихкода
+        meta_row1 = tk.Frame(meta_box, bg=c["bg_subtle"])
+        meta_row1.pack(fill="x")
+
+        self._meta_vals: Dict[str, tk.Label] = {}
+        for key, title in (
+            ("tk", "ТК"),
+            ("files", "PDF"),
+            ("rows", "Строк"),
+            ("unique", "Уник. кодов"),
+            ("status", "Статус"),
+        ):
+            cell = tk.Frame(meta_row1, bg=c["bg_subtle"])
+            cell.pack(side="left", padx=(0, theme.px(18)))
+            tk.Label(
+                cell, text=f"{title}:", bg=c["bg_subtle"], fg=c["text_muted"],
+                font=(theme.font_ui, 8),
+            ).pack(side="left", padx=(0, theme.px(4)))
+            val = tk.Label(
+                cell, text="—", bg=c["bg_subtle"], fg=c["text_primary"],
+                font=(theme.font_ui, 9, "bold"),
+            )
+            val.pack(side="left")
+            self._meta_vals[key] = val
+
+        meta_row2 = tk.Frame(meta_box, bg=c["bg_subtle"])
+        meta_row2.pack(fill="x", pady=(theme.px(4), 0))
+
+        for key, title in (
+            ("started", "Начата"),
+            ("closed", "Завершена"),
+        ):
+            cell = tk.Frame(meta_row2, bg=c["bg_subtle"])
+            cell.pack(side="left", padx=(0, theme.px(22)))
+            tk.Label(
+                cell, text=f"{title}:", bg=c["bg_subtle"], fg=c["text_muted"],
+                font=(theme.font_ui, 8),
+            ).pack(side="left", padx=(0, theme.px(4)))
+            val = tk.Label(
+                cell, text="—", bg=c["bg_subtle"], fg=c["text_secondary"],
+                font=(theme.font_ui, 8, "bold"),
+            )
+            val.pack(side="left")
+            self._meta_vals[key] = val
+
+        # --- Ряд ввода штрихкода ---
         ttk.Label(body_top, text="ШК / номер:").grid(
             row=1, column=0, sticky="w", padx=(0, theme.px(8)), pady=(0, theme.px(6))
         )
@@ -103,7 +149,7 @@ class WorkspacePanel(tk.Frame):
         )
         self.btn_submit.grid(row=1, column=2, sticky="e", pady=(0, theme.px(6)))
 
-        # Ряд опций поиска
+        # --- Ряд опций поиска и фильтра по дню отгрузки ---
         ttk.Label(body_top, text="Поиск:", style="Muted.TLabel").grid(
             row=2, column=0, sticky="w", padx=(0, theme.px(8)), pady=(0, theme.px(8))
         )
@@ -116,13 +162,23 @@ class WorkspacePanel(tk.Frame):
         ttk.Radiobutton(
             opts_row, text="Целый номер", variable=search_mode_var, value="exact"
         ).pack(side="left", padx=(0, theme.px(18)))
-        ttk.Checkbutton(
-            opts_row,
-            text="Искать также в archive",
-            variable=search_archive_var,
-        ).pack(side="right")
 
-        # Баннер результата
+        date_box = tk.Frame(opts_row, bg=c["bg_card"])
+        date_box.pack(side="right")
+        ttk.Label(date_box, text="День отгрузки:", style="Muted.TLabel").pack(
+            side="left", padx=(0, theme.px(6))
+        )
+        self.cmb_date_filter = ttk.Combobox(
+            date_box,
+            textvariable=self.date_filter_var,
+            values=[self.ALL_DATES_LABEL],
+            state="readonly",
+            width=14,
+        )
+        self.cmb_date_filter.pack(side="left")
+        self.cmb_date_filter.bind("<<ComboboxSelected>>", lambda _e: on_date_filter_change())
+
+        # --- Баннер результата ---
         self.banner = StatusBanner(body_top, theme)
         self.banner.grid(row=3, column=0, columnspan=3, sticky="ew")
 
@@ -132,7 +188,6 @@ class WorkspacePanel(tk.Frame):
         table_card.body.columnconfigure(0, weight=1)
         table_card.body.rowconfigure(1, weight=1)
 
-        # Верхняя панель вкладок + кнопка выгрузки
         tabs_bar = tk.Frame(table_card.body, bg=c["bg_card"])
         tabs_bar.grid(row=0, column=0, sticky="ew", pady=(0, theme.px(10)))
         tabs_bar.columnconfigure(1, weight=1)
@@ -141,8 +196,8 @@ class WorkspacePanel(tk.Frame):
             tabs_bar,
             theme,
             tabs=[
+                ("reverse", "Последовательная сверка (0)"),
                 ("log", "Журнал сканирования (0)"),
-                ("reverse", "Обратная сверка (0)"),
                 ("files", "Файлы акта (0)"),
             ],
             on_change=self._switch_tab,
@@ -164,18 +219,17 @@ class WorkspacePanel(tk.Frame):
         )
         self.btn_export_log.pack(side="right")
 
-        # Контейнер вкладок
         self._tab_container = tk.Frame(table_card.body, bg=c["bg_card"])
         self._tab_container.grid(row=1, column=0, sticky="nsew")
         self._tab_container.columnconfigure(0, weight=1)
         self._tab_container.rowconfigure(0, weight=1)
 
-        self._frame_log = self._build_scan_tree(self._tab_container, is_reverse=False)
         self._frame_reverse = self._build_scan_tree(self._tab_container, is_reverse=True)
+        self._frame_log = self._build_scan_tree(self._tab_container, is_reverse=False)
         self._frame_files = self._build_files_tree(self._tab_container)
 
-        self._frame_log.grid(row=0, column=0, sticky="nsew")
         self._frame_reverse.grid(row=0, column=0, sticky="nsew")
+        self._frame_log.grid(row=0, column=0, sticky="nsew")
         self._frame_files.grid(row=0, column=0, sticky="nsew")
         self._frame_reverse.tkraise()
 
@@ -369,12 +423,12 @@ class WorkspacePanel(tk.Frame):
         self._on_open_pdf(path)
 
     def _switch_tab(self, key: str) -> None:
-        if key == "log":
-            self._frame_log.tkraise()
+        if key == "reverse":
+            self._frame_reverse.tkraise()
             self.btn_open_pdf.pack_forget()
             self.btn_export_log.pack(side="right")
-        elif key == "reverse":
-            self._frame_reverse.tkraise()
+        elif key == "log":
+            self._frame_log.tkraise()
             self.btn_open_pdf.pack_forget()
             self.btn_export_log.pack(side="right")
         else:
@@ -385,24 +439,37 @@ class WorkspacePanel(tk.Frame):
     def focus_scan_input(self) -> None:
         self.ent_manual.focus_set()
 
+    def set_available_dates(self, dates: List[str]) -> None:
+        values = [self.ALL_DATES_LABEL] + dates
+        self.cmb_date_filter["values"] = values
+        if self.date_filter_var.get() not in values:
+            self.date_filter_var.set(self.ALL_DATES_LABEL)
+
+    def get_active_date_filter(self) -> Optional[str]:
+        val = self.date_filter_var.get()
+        if not val or val == self.ALL_DATES_LABEL:
+            return None
+        return val
+
     def set_session_meta(self, sess: Optional[ReconciliationSession], unique_tk_count: int) -> None:
         c = self.theme.colors
         if sess is None:
-            self.lbl_session_meta.config(
-                text="Сверка не выбрана. Нажмите «+ Новая сверка (PDF)» слева.",
-                fg=c["text_secondary"],
-            )
+            for k in self._meta_vals:
+                self._meta_vals[k].config(text="—", fg=c["text_muted"])
             return
 
-        files_cnt = len(sess.source_files)
-        state_lbl = sess.get_status_label()
-        self.lbl_session_meta.config(
-            text=(
-                f"{sess.name}  •  ТК: {sess.tk or '-'}  •  Дата: {sess.act_date or '-'}  •  "
-                f"Файлов: {files_cnt}  •  Строк: {len(sess.records)}  •  "
-                f"Уник. кодов: {unique_tk_count}  •  Статус: {state_lbl}"
-            ),
-            fg=c["text_primary"],
+        status_lbl = sess.get_status_label()
+        st_fg = c["ok_fg"] if status_lbl == "Готово" else (c["blue"] if status_lbl == "В работе" else c["text_primary"])
+
+        self._meta_vals["tk"].config(text=sess.tk or "—", fg=c["text_primary"])
+        self._meta_vals["files"].config(text=str(len(sess.source_files)), fg=c["text_primary"])
+        self._meta_vals["rows"].config(text=str(len(sess.records)), fg=c["text_primary"])
+        self._meta_vals["unique"].config(text=str(unique_tk_count), fg=c["text_primary"])
+        self._meta_vals["status"].config(text=status_lbl, fg=st_fg)
+        self._meta_vals["started"].config(text=format_full_dt(sess.created_at), fg=c["text_primary"])
+        self._meta_vals["closed"].config(
+            text=format_full_dt(sess.closed_at) if sess.closed_at else "—",
+            fg=c["text_primary"] if sess.closed_at else c["text_muted"],
         )
 
     def refresh_files(self, sess: Optional[ReconciliationSession], exists_fn: Callable[[str], bool]) -> None:
@@ -439,7 +506,6 @@ class WorkspacePanel(tk.Frame):
         scan_log: List[dict],
         reverse_rows: List[Tuple[tuple, str]],
     ) -> None:
-        # 1. Журнал сканирования (свежие сверху)
         for item in self.tree_log.get_children():
             self.tree_log.delete(item)
 
@@ -469,20 +535,20 @@ class WorkspacePanel(tk.Frame):
                 tags=(tag,),
             )
 
-        # 2. Обратная сверка (весь датасет)
         for item in self.tree_reverse.get_children():
             self.tree_reverse.delete(item)
         for values, tag in reverse_rows:
             self.tree_reverse.insert("", "end", values=values, tags=(tag,))
 
+        self.tabs.set_label("reverse", f"Последовательная сверка ({len(reverse_rows)})")
         self.tabs.set_label("log", f"Журнал сканирования ({len(scan_log)})")
-        self.tabs.set_label("reverse", f"Обратная сверка ({len(reverse_rows)})")
 
-    def update_progress(self, found_cnt: int, total: int) -> None:
+    def update_progress(self, found_cnt: int, total: int, date_filter: Optional[str] = None) -> None:
         missing_cnt = max(0, total - found_cnt)
         pct = int(round((found_cnt / total) * 100)) if total > 0 else 0
+        prefix = f"Отсканировано ({date_filter})" if date_filter else "Отсканировано из датасета"
         self.lbl_final_stats.config(
-            text=f"Отсканировано из датасета: {found_cnt} из {total} ({pct}%) | Не отсканировано: {missing_cnt}"
+            text=f"{prefix}: {found_cnt} из {total} ({pct}%) | Не отсканировано: {missing_cnt}"
         )
         self.progress_bar["value"] = pct
         self.progress_bar.configure(

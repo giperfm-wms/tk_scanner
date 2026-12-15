@@ -1,7 +1,7 @@
 import datetime
 import os
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox
 from typing import List, Optional
 
 from core.excel_io import (
@@ -16,8 +16,11 @@ from core.pdf_parser import parse_pdf_file
 from core.reconciler import Reconciler
 from core.scanner_com import ComScanner, list_available_ports
 from core.sessions import SessionManager
+from core.settings import AppSettings, SettingsManager
+from core.sound import play_sound_async
 from ui.header_bar import HeaderBar
 from ui.sessions_sidebar import SessionsSidebar
+from ui.settings_dialog import SettingsDialog
 from ui.theme import AppTheme
 from ui.workspace_panel import WorkspacePanel
 
@@ -31,32 +34,42 @@ class TkScannerWindow:
         t = self.theme
 
         self.root.title("giper.fm — Проверка актов ТК и сканер ШК")
-        self.root.geometry(f"{t.px(1260)}x{t.px(840)}")
-        self.root.minsize(t.px(1020), t.px(680))
+        self.root.geometry(f"{t.px(1280)}x{t.px(850)}")
+        self.root.minsize(t.px(1060), t.px(680))
 
         self.app_dir = get_app_dir()
         self.archive_dir = os.path.join(self.app_dir, "archive")
+        self.sessions_dir = os.path.join(self.app_dir, "sessions")
         os.makedirs(self.archive_dir, exist_ok=True)
+        os.makedirs(self.sessions_dir, exist_ok=True)
 
-        self.session_mgr = SessionManager(os.path.join(self.app_dir, "sessions"))
+        self.settings_mgr = SettingsManager(os.path.join(self.sessions_dir, "settings.json"))
+        self.settings = self.settings_mgr.load()
+
+        self.session_mgr = SessionManager(self.sessions_dir)
         self.reconciler = Reconciler()
         self.current_session: Optional[ReconciliationSession] = None
 
         # Состояние контролов
         self.port_var = tk.StringVar()
         self.test_mode_var = tk.BooleanVar(value=False)
-        self.show_closed_var = tk.BooleanVar(value=False)
+        self.show_closed_var = tk.BooleanVar(value=self.settings.show_closed_on_start)
         self.manual_code_var = tk.StringVar()
-        self.search_mode_var = tk.StringVar(value="partial")
-        self.search_archive_var = tk.BooleanVar(value=False)
+        self.search_mode_var = tk.StringVar(value=self.settings.default_search_mode)
+        self.date_filter_var = tk.StringVar(value=WorkspacePanel.ALL_DATES_LABEL)
 
         self.scanner = ComScanner(
             on_scan=lambda code: self.root.after(0, self._handle_scan, code),
             on_error=lambda err: self.root.after(0, self._handle_scanner_error, err),
+            baudrate=self.settings.com_baudrate,
         )
 
         self._build_layout()
-        self._refresh_ports(auto_connect=True)
+        self.header.set_sound_state(self.settings.sound_enabled)
+        self.sidebar.set_sort_indicator(
+            self.settings.sessions_sort_by, self.settings.sessions_sort_desc
+        )
+        self._refresh_ports(auto_connect=self.settings.auto_connect_com)
         self._restore_state()
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
@@ -67,7 +80,6 @@ class TkScannerWindow:
         self.root.columnconfigure(0, weight=1)
         self.root.rowconfigure(1, weight=1)
 
-        # 1. Верхняя шапка
         self.header = HeaderBar(
             self.root,
             t,
@@ -75,13 +87,14 @@ class TkScannerWindow:
             test_mode_var=self.test_mode_var,
             on_refresh_ports=lambda: self._refresh_ports(auto_connect=False),
             on_toggle_connect=self._toggle_connect,
+            on_toggle_sound=self._toggle_sound,
+            on_open_settings=self._open_settings,
         )
         self.header.grid(row=0, column=0, sticky="ew")
 
-        # 2. Основная двухколоночная область: Слева Сверки | Справа Рабочая область
         body = tk.Frame(self.root, bg=c["bg_page"])
-        body.grid(row=1, column=0, sticky="nsew", padx=t.px(12), pady=(t.px(10), t.px(4)))
-        body.columnconfigure(0, weight=0, minsize=t.px(370))
+        body.grid(row=1, column=0, sticky="nsew", padx=t.px(12), pady=(t.px(10), t.px(10)))
+        body.columnconfigure(0, weight=0, minsize=t.px(420))
         body.columnconfigure(1, weight=1)
         body.rowconfigure(0, weight=1)
 
@@ -96,6 +109,7 @@ class TkScannerWindow:
             on_delete_session=self._delete_session,
             on_append_pdf=self._append_pdfs_to_session,
             on_filter_change=self._refresh_sessions_list,
+            on_sort_change=self._on_sessions_sort_change,
         )
         self.sidebar.grid(row=0, column=0, sticky="nsew", padx=(0, t.px(10)))
 
@@ -105,7 +119,7 @@ class TkScannerWindow:
             root=self.root,
             manual_code_var=self.manual_code_var,
             search_mode_var=self.search_mode_var,
-            search_archive_var=self.search_archive_var,
+            date_filter_var=self.date_filter_var,
             on_submit_code=self._on_manual_submit,
             on_append_pdf=lambda: self._append_pdfs_to_session(
                 self.current_session.session_id if self.current_session else None
@@ -115,19 +129,75 @@ class TkScannerWindow:
             on_open_pdf=self._open_pdf_path,
             on_export_log=self._export_log,
             on_export_final=self._export_final_reconciliation,
+            on_date_filter_change=self._refresh_workspace_tables,
         )
         self.workspace.grid(row=0, column=1, sticky="nsew")
 
-        # 3. Дисклеймер
-        ttk.Label(
-            self.root,
-            text=(
-                "Данные датасета формируются на основе заложенной в программу информации и не являются истиной в последней инстанции — "
-                "обязательно сверяйте количество строк, распознанных программой, с исходным PDF-файлом."
-            ),
-            style="PageFooter.TLabel",
-            justify="center",
-        ).grid(row=2, column=0, sticky="ew", padx=t.px(12), pady=(0, t.px(6)))
+    # === Звук и Настройки ===
+    def _toggle_sound(self) -> None:
+        self.settings.sound_enabled = not self.settings.sound_enabled
+        self.settings_mgr.save()
+        self.header.set_sound_state(self.settings.sound_enabled)
+
+    def _play_outcome_sound(self, kind: str) -> None:
+        if not self.settings.sound_enabled:
+            return
+        if kind == "error":
+            play_sound_async(self.settings.error_sound_file)
+        elif kind in ("ok", "warn") and self.settings.success_sound_enabled:
+            play_sound_async(self.settings.success_sound_file)
+
+    def _open_settings(self) -> None:
+        ports = list_available_ports()
+        self.header.set_ports(ports)
+        SettingsDialog(
+            parent=self.root,
+            theme=self.theme,
+            settings=self.settings,
+            ports=ports,
+            current_port=self.port_var.get(),
+            is_connected=self.scanner.is_connected,
+            on_apply=self._apply_settings,
+            on_refresh_ports=list_available_ports,
+            on_connect_port=self._connect_port_from_settings,
+            on_disconnect_port=self._disconnect_port_from_settings,
+            on_hard_reset=self._hard_reset,
+        )
+
+    def _apply_settings(self, updated: AppSettings) -> None:
+        baud_changed = updated.com_baudrate != self.settings.com_baudrate
+        self.settings = updated
+        self.settings_mgr.settings = updated
+        self.settings_mgr.save()
+        self.header.set_sound_state(updated.sound_enabled)
+        self.scanner._baudrate = updated.com_baudrate
+        if baud_changed and self.scanner.is_connected and self.scanner.port_name:
+            self._connect_port(self.scanner.port_name, silent=True)
+
+    def _connect_port_from_settings(self, port: str) -> bool:
+        self.port_var.set(port)
+        return self._connect_port(port, silent=False)
+
+    def _disconnect_port_from_settings(self) -> None:
+        self.scanner.disconnect()
+        self.header.set_connection_state("disconnected", "Отключен")
+
+    def _hard_reset(self) -> None:
+        self.session_mgr.clear_all()
+        self.settings = self.settings_mgr.reset()
+        self.current_session = None
+        self.show_closed_var.set(self.settings.show_closed_on_start)
+        self.search_mode_var.set(self.settings.default_search_mode)
+        self.header.set_sound_state(self.settings.sound_enabled)
+        self.sidebar.set_sort_indicator(
+            self.settings.sessions_sort_by, self.settings.sessions_sort_desc
+        )
+        self._activate_session(None)
+        self.workspace.banner.set_status(
+            "info",
+            "Выполнен полный сброс",
+            "Все сверки удалены, настройки возвращены к исходным значениям.",
+        )
 
     # === COM-сканер ===
     def _refresh_ports(self, auto_connect: bool = False) -> None:
@@ -147,29 +217,29 @@ class TkScannerWindow:
                 return
             self._connect_port(port, silent=False)
 
-    def _connect_port(self, port: str, silent: bool = False) -> None:
+    def _connect_port(self, port: str, silent: bool = False) -> bool:
         try:
             self.scanner.connect(port)
             self.header.set_connection_state("connected", f"Подключен: {port}")
+            return True
         except Exception as exc:
             self.header.set_connection_state("error", f"Ошибка {port}")
             if not silent:
                 messagebox.showerror("Ошибка COM-порта", f"Не удалось открыть {port}:\n{exc}")
+            return False
 
     def _handle_scanner_error(self, err: str) -> None:
         self.scanner.disconnect()
         self.header.set_connection_state("error", "Ошибка связи")
         self.workspace.banner.set_status("error", "Ошибка COM-сканера", err)
+        self._play_outcome_sound("error")
 
     # === Восстановление и управление сверками ===
     def _restore_state(self) -> None:
         self.session_mgr.load_all()
         ui = self.session_mgr.ui_state
-        self.search_mode_var.set(ui.get("search_mode", "partial"))
-        self.search_archive_var.set(bool(ui.get("search_archive", False)))
-        self.show_closed_var.set(bool(ui.get("show_closed", False)))
         active_tab = ui.get("active_tab", "reverse")
-        if active_tab in ("log", "reverse", "files"):
+        if active_tab in ("reverse", "log", "files"):
             self.workspace.tabs.select(active_tab, trigger=True)
 
         sess = self.session_mgr.get_active_session()
@@ -178,14 +248,30 @@ class TkScannerWindow:
             found, total = sess.get_progress()
             self.workspace.banner.set_status(
                 "info",
-                f"Восстановлена сверка «{sess.name}»",
+                f"Восстановлена сверка ({sess.tk or '-'})",
                 f"Отсканировано {found} из {total}. Можно продолжать сканирование.",
             )
         else:
             self._activate_session(None)
 
+    def _on_sessions_sort_change(self, col_key: str) -> None:
+        if self.settings.sessions_sort_by == col_key:
+            self.settings.sessions_sort_desc = not self.settings.sessions_sort_desc
+        else:
+            self.settings.sessions_sort_by = col_key
+            self.settings.sessions_sort_desc = (col_key == "date")
+        self.settings_mgr.save()
+        self.sidebar.set_sort_indicator(
+            self.settings.sessions_sort_by, self.settings.sessions_sort_desc
+        )
+        self._refresh_sessions_list()
+
     def _refresh_sessions_list(self) -> None:
-        sessions = self.session_mgr.list_sessions(include_closed=self.show_closed_var.get())
+        sessions = self.session_mgr.list_sessions(
+            include_closed=self.show_closed_var.get(),
+            sort_by=self.settings.sessions_sort_by,
+            sort_desc=self.settings.sessions_sort_desc,
+        )
         cur_id = self.current_session.session_id if self.current_session else None
         self.sidebar.refresh(sessions, cur_id)
 
@@ -201,8 +287,10 @@ class TkScannerWindow:
         if sess is not None:
             self.session_mgr.set_active_session(sess.session_id)
             self.reconciler.bind_records(sess.records)
+            self.workspace.set_available_dates(self.reconciler.get_available_dates())
         else:
             self.reconciler.bind_records([])
+            self.workspace.set_available_dates([])
 
         self.workspace.set_session_meta(sess, self.reconciler.unique_tk_count)
         self.workspace.refresh_files(sess, os.path.exists)
@@ -219,17 +307,18 @@ class TkScannerWindow:
             elif sess.is_closed:
                 self.workspace.banner.set_status(
                     "warn",
-                    f"Сверка «{sess.name}» закрыта",
+                    f"Сверка ({sess.tk or '-'}) закрыта",
                     "Нажмите «Вернуть в работу» слева, чтобы продолжить сканирование.",
                 )
             else:
                 found, total = sess.get_progress()
                 self.workspace.banner.set_status(
                     "neutral",
-                    f"Активная сверка: «{sess.name}»",
+                    f"Активная сверка ({sess.tk or '-'})",
                     f"Отсканировано {found} из {total}. Отсканируйте или введите ШК.",
                 )
-        self.workspace.focus_scan_input()
+        if self.settings.auto_focus_input:
+            self.workspace.focus_scan_input()
 
     def _refresh_workspace_tables(self) -> None:
         if self.current_session is None:
@@ -237,13 +326,18 @@ class TkScannerWindow:
             self.workspace.update_progress(0, 0)
             return
 
+        date_filter = self.workspace.get_active_date_filter()
         reverse_rows = self.reconciler.build_reverse_rows(
             self.current_session.scan_log,
             self.current_session.dalli_scanned_places,
+            date_filter=date_filter,
         )
         self.workspace.refresh_tables(self.current_session.scan_log, reverse_rows)
-        found, total = self.current_session.get_progress()
-        self.workspace.update_progress(found, total)
+        found, total = self.reconciler.get_filtered_progress(
+            self.current_session.scan_log,
+            date_filter=date_filter,
+        )
+        self.workspace.update_progress(found, total, date_filter=date_filter)
         self.workspace.set_session_meta(self.current_session, self.reconciler.unique_tk_count)
 
     def _persist_current(self) -> None:
@@ -259,7 +353,7 @@ class TkScannerWindow:
         if sess is not None and sess is not self.current_session:
             self._activate_session(sess)
 
-    # === Работа с PDF и Excel ===
+    # === Работа с PDF и Excel (строго одна ТК на сверку) ===
     def _save_archive_snapshot(self, records: List[ShipmentRecord]) -> Optional[str]:
         if not records:
             return None
@@ -271,9 +365,42 @@ class TkScannerWindow:
         except Exception:
             return None
 
+    def _validate_single_tk(
+        self,
+        results: List[FileParseResult],
+        expected_tk: Optional[str] = None,
+    ) -> bool:
+        """Проверяет, что все выбранные PDF принадлежат строго одной ТК."""
+        errors = [r for r in results if r.error]
+        if errors and len(errors) == len(results):
+            msg = "\n".join(f"• {r.file_name}: {r.error}" for r in errors)
+            messagebox.showerror("Ошибка чтения PDF", msg)
+            return False
+
+        tks = sorted({r.tk for r in results if not r.error and r.tk})
+        if len(tks) > 1:
+            tk_list = ", ".join(tks)
+            messagebox.showerror(
+                "Разные транспортные компании",
+                f"Выбраны акты разных ТК: {tk_list}.\n\n"
+                "Одна сверка может содержать акты только одной транспортной компании.\n"
+                "Сначала загрузите файлы одной ТК, затем создайте отдельную сверку для другой.",
+            )
+            return False
+
+        if expected_tk and tks and tks[0] != expected_tk:
+            messagebox.showerror(
+                "Несовпадение ТК",
+                f"Текущая сверка создана для ТК «{expected_tk}», а выбранный файл относится к «{tks[0]}».\n\n"
+                "Создайте для другой ТК отдельную сверку кнопкой «+ Новая сверка (PDF)».",
+            )
+            return False
+
+        return True
+
     def _load_new_pdfs(self) -> None:
         paths = filedialog.askopenfilenames(
-            title="Выберите PDF файлы актов ТК",
+            title="Выберите PDF файлы актов одной ТК",
             filetypes=[("PDF файлы", "*.pdf"), ("Все файлы", "*.*")],
         )
         if not paths:
@@ -285,7 +412,7 @@ class TkScannerWindow:
             if existing:
                 if messagebox.askyesno(
                     "Сверка уже начата",
-                    f"Файл «{os.path.basename(p)}» уже есть в незакрытой сверке\n«{existing.name}».\n\n"
+                    f"Файл «{os.path.basename(p)}» уже есть в незакрытой сверке ({existing.tk}).\n\n"
                     "Продолжить эту сверку? (Нет — создать новую сверку с нуля)",
                 ):
                     self._activate_session(existing)
@@ -295,6 +422,9 @@ class TkScannerWindow:
             return
 
         results: List[FileParseResult] = [parse_pdf_file(p) for p in new_paths]
+        if not self._validate_single_tk(results):
+            return
+
         all_records: List[ShipmentRecord] = []
         for res in results:
             all_records.extend(res.records)
@@ -313,13 +443,17 @@ class TkScannerWindow:
             return
 
         paths = filedialog.askopenfilenames(
-            title=f"Догрузить PDF в сверку «{sess.name}»",
+            title=f"Догрузить PDF ({sess.tk}) в сверку",
             filetypes=[("PDF файлы", "*.pdf"), ("Все файлы", "*.*")],
         )
         if not paths:
             return
 
         results = [parse_pdf_file(p) for p in paths]
+        expected_tk = sess.tk if sess.tk and sess.tk != "-" else None
+        if not self._validate_single_tk(results, expected_tk=expected_tk):
+            return
+
         all_records = list(sess.records)
         for r in results:
             all_records.extend(r.records)
@@ -340,6 +474,15 @@ class TkScannerWindow:
             recs = load_records_from_excel(path)
         except Exception as exc:
             messagebox.showerror("Ошибка чтения Excel", str(exc))
+            return
+
+        tks = sorted({r.tk for r in recs if r.tk})
+        if len(tks) > 1:
+            messagebox.showerror(
+                "Разные транспортные компании",
+                f"В выбранном Excel-файле смешаны разные ТК: {', '.join(tks)}.\n"
+                "Загрузите файл, содержащий отправления одной ТК.",
+            )
             return
 
         sess = self.session_mgr.create_session_from_excel(path, recs)
@@ -390,7 +533,7 @@ class TkScannerWindow:
             return
 
         found, total = sess.get_progress()
-        msg = f"Завершить сверку «{sess.name}»?\nОтсканировано: {found} из {total}."
+        msg = f"Завершить сверку ({sess.tk or '-'})?\nОтсканировано: {found} из {total}."
         if found < total:
             msg += f"\n\nВнимание: не отсканировано {total - found} строк."
         if not messagebox.askyesno("Завершить сверку", msg):
@@ -410,7 +553,7 @@ class TkScannerWindow:
             return
         if not messagebox.askyesno(
             "Удалить сверку",
-            f"Удалить сверку «{sess.name}» вместе с журналом сканирования?\nДействие необратимо.",
+            f"Удалить сверку ({sess.tk or '-'}) вместе с журналом сканирования?\nДействие необратимо.",
         ):
             return
         was_current = self.current_session is sess
@@ -448,24 +591,27 @@ class TkScannerWindow:
                 "Нет активной сверки",
                 "Нажмите «+ Новая сверка (PDF)» или выберите сверку в списке слева.",
             )
+            self._play_outcome_sound("error")
             return
 
         if self.current_session.is_closed:
             self.workspace.banner.set_status(
                 "warn",
-                f"Сверка «{self.current_session.name}» закрыта",
+                f"Сверка ({self.current_session.tk or '-'}) закрыта",
                 "Нажмите «Вернуть в работу» слева, чтобы продолжить сканирование.",
             )
+            self._play_outcome_sound("error")
             return
 
         outcome = self.reconciler.process_scan(
             session=self.current_session,
             code=code,
             partial=(self.search_mode_var.get() == "partial"),
-            search_archive=self.search_archive_var.get(),
+            search_archive=self.settings.search_archive,
             archive_dir=self.archive_dir,
         )
         self.workspace.banner.set_status(outcome.kind, outcome.banner_title, outcome.banner_detail)
+        self._play_outcome_sound(outcome.kind)
         self._refresh_workspace_tables()
         self._persist_current()
 
@@ -515,9 +661,6 @@ class TkScannerWindow:
         self._persist_current()
         try:
             self.session_mgr.save_state({
-                "search_mode": self.search_mode_var.get(),
-                "search_archive": self.search_archive_var.get(),
-                "show_closed": self.show_closed_var.get(),
                 "active_tab": self.workspace.tabs.active_key,
             })
         except Exception:

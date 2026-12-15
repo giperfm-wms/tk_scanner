@@ -10,7 +10,7 @@ echo %START_MSG%
 echo.
 
 call :RunWithSingleLine "%STEP1_MSG%" "python -m pip install -r requirements.txt"
-call :RunWithSingleLine "%STEP2_MSG%" "python -m PyInstaller --noconfirm --onefile --windowed --icon assets\icon.ico --add-data assets;assets --name TK_Scanner app.py"
+call :RunWithSingleLine "%STEP2_MSG%" "python -m PyInstaller --noconfirm --onefile --windowed --icon assets\icon.ico --add-data assets;assets --add-data sounds;sounds --name TK_Scanner app.py"
 
 echo.
 echo %DONE_MSG%
