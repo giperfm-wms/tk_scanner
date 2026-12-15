@@ -7,9 +7,9 @@ from typing import Any, Dict
 @dataclass
 class AppSettings:
     sound_enabled: bool = True
-    error_sound_file: str = "alert_sound.mp3"
+    error_sound_file: str = "error-alert_sound.mp3"
     success_sound_enabled: bool = True
-    success_sound_file: str = "ok_sound.wav"
+    success_sound_file: str = "good-ok_sound.wav"
     default_search_mode: str = "partial"   # "partial" | "exact"
     search_archive: bool = False
     auto_connect_com: bool = True
@@ -59,10 +59,20 @@ class SettingsManager:
                     data = json.load(f)
                 if isinstance(data, dict):
                     self.settings = AppSettings.from_dict(data)
-                    return self.settings
             except Exception:
-                pass
-        self.settings = AppSettings()
+                self.settings = AppSettings()
+        else:
+            self.settings = AppSettings()
+
+        from core.sound import list_sound_files, resolve_sound_path
+        if not resolve_sound_path(self.settings.error_sound_file):
+            err_list = list_sound_files("error")
+            if err_list:
+                self.settings.error_sound_file = err_list[0]
+        if not resolve_sound_path(self.settings.success_sound_file):
+            good_list = list_sound_files("good")
+            if good_list:
+                self.settings.success_sound_file = good_list[0]
         return self.settings
 
     def save(self) -> None:

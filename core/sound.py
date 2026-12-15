@@ -21,14 +21,26 @@ def get_sounds_dirs() -> List[str]:
     return dirs
 
 
-def list_sound_files() -> List[str]:
-    """Возвращает список доступных аудиофайлов (.mp3, .wav) из папки sounds/."""
+def list_sound_files(category: Optional[str] = None) -> List[str]:
+    """Возвращает аудиофайлы из sounds/.
+
+    category:
+      - 'error': файлы с префиксом 'error-' или 'error_'
+      - 'good': файлы с префиксом 'good-' или 'good_'
+      - None: все аудиофайлы
+    """
     names = set()
     for d in get_sounds_dirs():
         try:
             for fn in os.listdir(d):
-                if fn.lower().endswith((".mp3", ".wav", ".ogg")):
-                    names.add(fn)
+                low = fn.lower()
+                if not low.endswith((".mp3", ".wav", ".ogg")):
+                    continue
+                if category == "error" and not (low.startswith("error-") or low.startswith("error_")):
+                    continue
+                if category == "good" and not (low.startswith("good-") or low.startswith("good_")):
+                    continue
+                names.add(fn)
         except Exception:
             continue
     return sorted(names)

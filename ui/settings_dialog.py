@@ -80,7 +80,12 @@ class SettingsDialog(tk.Toplevel):
     def _build_ui(self) -> None:
         t = self.theme
         c = self.c
-        sounds = list_sound_files() or ["alert_sound.mp3", "error_beep.wav", "ok_sound.wav"]
+        error_sounds = list_sound_files("error") or ["error-alert_sound.mp3", "error_beep.wav"]
+        good_sounds = list_sound_files("good") or ["good-ok_sound.wav"]
+        if self.var_error_sound.get() not in error_sounds:
+            self.var_error_sound.set(error_sounds[0])
+        if self.var_success_sound.get() not in good_sounds:
+            self.var_success_sound.set(good_sounds[0])
 
         wrap = tk.Frame(self, bg=c["bg_page"])
         wrap.pack(fill="both", expand=True, padx=t.px(14), pady=t.px(12))
@@ -102,7 +107,7 @@ class SettingsDialog(tk.Toplevel):
             row=1, column=0, sticky="w", padx=(0, t.px(8)), pady=t.px(3)
         )
         ttk.Combobox(
-            sb, textvariable=self.var_error_sound, values=sounds, state="readonly", width=22
+            sb, textvariable=self.var_error_sound, values=error_sounds, state="readonly", width=26
         ).grid(row=1, column=1, sticky="ew", padx=(0, t.px(6)), pady=t.px(3))
         ttk.Button(
             sb, text="Тест", command=lambda: play_sound_async(self.var_error_sound.get())
@@ -114,7 +119,7 @@ class SettingsDialog(tk.Toplevel):
             variable=self.var_success_sound_enabled,
         ).grid(row=2, column=0, sticky="w", padx=(0, t.px(8)), pady=t.px(3))
         ttk.Combobox(
-            sb, textvariable=self.var_success_sound, values=sounds, state="readonly", width=22
+            sb, textvariable=self.var_success_sound, values=good_sounds, state="readonly", width=26
         ).grid(row=2, column=1, sticky="ew", padx=(0, t.px(6)), pady=t.px(3))
         ttk.Button(
             sb, text="Тест", command=lambda: play_sound_async(self.var_success_sound.get())
