@@ -256,8 +256,9 @@ class AppTheme:
 
         c = self.colors
         box_px = max(16, self.px(16))
+        gap_px = max(6, self.px(6))
         hi = box_px * 2  # 2x supersampling
-        pad_r = self.px(6)
+        total_w = box_px + gap_px
 
         def _make_check(bg: str, border: str, check_col: Optional[str]):
             im = Image.new("RGBA", (hi, hi), (0, 0, 0, 0))
@@ -270,7 +271,10 @@ class AppTheme:
                 p2 = (int(hi * 0.44), int(hi * 0.72))
                 p3 = (int(hi * 0.76), int(hi * 0.31))
                 d.line([p1, p2, p3], fill=check_col, width=max(3, hi // 8), joint="curve")
-            return ImageTk.PhotoImage(im.resize((box_px, box_px), Image.LANCZOS))
+            small = im.resize((box_px, box_px), Image.LANCZOS)
+            canvas = Image.new("RGBA", (total_w, box_px), (0, 0, 0, 0))
+            canvas.paste(small, (0, 0))
+            return ImageTk.PhotoImage(canvas)
 
         def _make_radio(bg: str, border: str, dot_col: Optional[str], fill_ring: Optional[str] = None):
             im = Image.new("RGBA", (hi, hi), (0, 0, 0, 0))
@@ -280,7 +284,10 @@ class AppTheme:
             if dot_col:
                 m = int(hi * 0.31)
                 d.ellipse([m, m, hi - m - 1, hi - m - 1], fill=dot_col)
-            return ImageTk.PhotoImage(im.resize((box_px, box_px), Image.LANCZOS))
+            small = im.resize((box_px, box_px), Image.LANCZOS)
+            canvas = Image.new("RGBA", (total_w, box_px), (0, 0, 0, 0))
+            canvas.paste(small, (0, 0))
+            return ImageTk.PhotoImage(canvas)
 
         imgs = {
             "chk_off": _make_check("#FFFFFF", "#B8C0CC", None),
@@ -305,7 +312,7 @@ class AppTheme:
                 ("selected", "active", imgs["chk_on_h"]),
                 ("selected", imgs["chk_on"]),
                 ("active", imgs["chk_off_h"]),
-                sticky="w", padding=(0, 0, pad_r, 0),
+                sticky="w",
             )
         st.layout("TCheckbutton", [
             ("Checkbutton.padding", {"sticky": "nswe", "children": [
@@ -320,7 +327,7 @@ class AppTheme:
                 ("selected", "active", imgs["dchk_on_h"]),
                 ("selected", imgs["dchk_on"]),
                 ("active", imgs["dchk_off_h"]),
-                sticky="w", padding=(0, 0, pad_r, 0),
+                sticky="w",
             )
         st.layout("Dark.TCheckbutton", [
             ("Checkbutton.padding", {"sticky": "nswe", "children": [
@@ -335,7 +342,7 @@ class AppTheme:
                 ("selected", "active", imgs["rad_on_h"]),
                 ("selected", imgs["rad_on"]),
                 ("active", imgs["rad_off_h"]),
-                sticky="w", padding=(0, 0, pad_r, 0),
+                sticky="w",
             )
         st.layout("TRadiobutton", [
             ("Radiobutton.padding", {"sticky": "nswe", "children": [

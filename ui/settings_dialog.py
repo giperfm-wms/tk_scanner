@@ -1,6 +1,6 @@
 import tkinter as tk
 from tkinter import messagebox, ttk
-from typing import Callable, List
+from typing import Callable
 
 from core.settings import AppSettings
 from core.sound import list_sound_files, play_sound_async
@@ -32,20 +32,14 @@ DISCLAIMER_TEXT = (
 
 
 class SettingsDialog(tk.Toplevel):
-    """Окно настроек приложения в стиле giper.fm."""
+    """Окно настроек приложения в стиле giper.fm (3 последовательных блока)."""
 
     def __init__(
         self,
         parent: tk.Tk,
         theme: AppTheme,
         settings: AppSettings,
-        ports: List[str],
-        current_port: str,
-        is_connected: bool,
         on_apply: Callable[[AppSettings], None],
-        on_refresh_ports: Callable[[], List[str]],
-        on_connect_port: Callable[[str], bool],
-        on_disconnect_port: Callable[[], None],
         on_hard_reset: Callable[[], None],
     ) -> None:
         super().__init__(parent)
@@ -53,9 +47,6 @@ class SettingsDialog(tk.Toplevel):
         self.c = theme.colors
         self._settings = settings
         self._on_apply = on_apply
-        self._on_refresh_ports = on_refresh_ports
-        self._on_connect_port = on_connect_port
-        self._on_disconnect_port = on_disconnect_port
         self._on_hard_reset = on_hard_reset
 
         self.title("Настройки — giper.fm TK Scanner")
@@ -63,7 +54,6 @@ class SettingsDialog(tk.Toplevel):
         self.resizable(False, False)
         self.transient(parent)
 
-        # Локальные переменные формы
         self.var_sound_enabled = tk.BooleanVar(value=settings.sound_enabled)
         self.var_error_sound = tk.StringVar(value=settings.error_sound_file)
         self.var_success_sound_enabled = tk.BooleanVar(value=settings.success_sound_enabled)
@@ -71,12 +61,10 @@ class SettingsDialog(tk.Toplevel):
         self.var_default_mode = tk.StringVar(value=settings.default_search_mode)
         self.var_search_archive = tk.BooleanVar(value=settings.search_archive)
         self.var_auto_connect = tk.BooleanVar(value=settings.auto_connect_com)
-        self.var_baudrate = tk.StringVar(value=str(settings.com_baudrate))
         self.var_auto_focus = tk.BooleanVar(value=settings.auto_focus_input)
         self.var_show_closed = tk.BooleanVar(value=settings.show_closed_on_start)
-        self.var_port = tk.StringVar(value=current_port or "")
 
-        self._build_ui(ports or [], is_connected)
+        self._build_ui()
         self._center_over_parent(parent)
         self.grab_set()
 
@@ -89,19 +77,18 @@ class SettingsDialog(tk.Toplevel):
         y = py + max(0, (ph - h) // 2)
         self.geometry(f"+{x}+{y}")
 
-    def _build_ui(self, ports: List[str], is_connected: bool) -> None:
+    def _build_ui(self) -> None:
         t = self.theme
         c = self.c
         sounds = list_sound_files() or ["alert_sound.mp3", "error_beep.wav", "ok_sound.wav"]
 
         wrap = tk.Frame(self, bg=c["bg_page"])
         wrap.pack(fill="both", expand=True, padx=t.px(14), pady=t.px(12))
-        wrap.columnconfigure(0, weight=1, uniform="settings_cols")
-        wrap.columnconfigure(1, weight=1, uniform="settings_cols")
+        wrap.columnconfigure(0, weight=1, minsize=t.px(500))
 
-        # === 1. Левая колонка: Звуковые уведомления ===
-        card_snd = CardFrame(wrap, t, title="Звуковые уведомления", padding=(12, 10))
-        card_snd.grid(row=0, column=0, sticky="nsew", padx=(0, t.px(6)), pady=(0, t.px(10)))
+        # === 1. Звуковые уведомления ===
+        card_snd = CardFrame(wrap, t, title="1. Звуковые уведомления", padding=(14, 10))
+        card_snd.grid(row=0, column=0, sticky="ew", pady=(0, t.px(10)))
         sb = card_snd.body
         sb.columnconfigure(1, weight=1)
 
@@ -114,10 +101,9 @@ class SettingsDialog(tk.Toplevel):
         ttk.Label(sb, text="Звук ошибки / не найден:").grid(
             row=1, column=0, sticky="w", padx=(0, t.px(8)), pady=t.px(3)
         )
-        self.cmb_err_snd = ttk.Combobox(
-            sb, textvariable=self.var_error_sound, values=sounds, state="readonly", width=18
-        )
-        self.cmb_err_snd.grid(row=1, column=1, sticky="ew", padx=(0, t.px(6)), pady=t.px(3))
+        ttk.Combobox(
+            sb, textvariable=self.var_error_sound, values=sounds, state="readonly", width=22
+        ).grid(row=1, column=1, sticky="ew", padx=(0, t.px(6)), pady=t.px(3))
         ttk.Button(
             sb, text="Тест", command=lambda: play_sound_async(self.var_error_sound.get())
         ).grid(row=1, column=2, sticky="e", pady=t.px(3))
@@ -127,28 +113,27 @@ class SettingsDialog(tk.Toplevel):
             text="Звук успеха:",
             variable=self.var_success_sound_enabled,
         ).grid(row=2, column=0, sticky="w", padx=(0, t.px(8)), pady=t.px(3))
-        self.cmb_ok_snd = ttk.Combobox(
-            sb, textvariable=self.var_success_sound, values=sounds, state="readonly", width=18
-        )
-        self.cmb_ok_snd.grid(row=2, column=1, sticky="ew", padx=(0, t.px(6)), pady=t.px(3))
+        ttk.Combobox(
+            sb, textvariable=self.var_success_sound, values=sounds, state="readonly", width=22
+        ).grid(row=2, column=1, sticky="ew", padx=(0, t.px(6)), pady=t.px(3))
         ttk.Button(
             sb, text="Тест", command=lambda: play_sound_async(self.var_success_sound.get())
         ).grid(row=2, column=2, sticky="e", pady=t.px(3))
 
-        # === 2. Левая колонка: Сканирование и поведение ===
-        card_scan = CardFrame(wrap, t, title="Сканирование и поведение", padding=(12, 10))
-        card_scan.grid(row=1, column=0, sticky="nsew", padx=(0, t.px(6)), pady=(0, t.px(10)))
+        # === 2. Сканирование и поведение ===
+        card_scan = CardFrame(wrap, t, title="2. Сканирование и поведение", padding=(14, 10))
+        card_scan.grid(row=1, column=0, sticky="ew", pady=(0, t.px(10)))
         cb = card_scan.body
         cb.columnconfigure(0, weight=1)
 
-        ttk.Label(cb, text="Режим поиска при запуске:").grid(
+        ttk.Label(cb, text="Режим поиска по умолчанию при запуске:").grid(
             row=0, column=0, sticky="w", pady=(0, t.px(4))
         )
         mode_row = tk.Frame(cb, bg=c["bg_card"])
         mode_row.grid(row=1, column=0, sticky="w", pady=(0, t.px(8)))
         ttk.Radiobutton(
             mode_row, text="По части строки", variable=self.var_default_mode, value="partial"
-        ).pack(side="left", padx=(0, t.px(12)))
+        ).pack(side="left", padx=(0, t.px(14)))
         ttk.Radiobutton(
             mode_row, text="Целый номер", variable=self.var_default_mode, value="exact"
         ).pack(side="left")
@@ -180,72 +165,25 @@ class SettingsDialog(tk.Toplevel):
 
         ttk.Checkbutton(
             cb,
+            text="Автоподключение к первому COM-порту при запуске",
+            variable=self.var_auto_connect,
+        ).grid(row=3, column=0, sticky="w", pady=t.px(2))
+
+        ttk.Checkbutton(
+            cb,
             text="Автофокус на поле ШК после переключения сверки",
             variable=self.var_auto_focus,
-        ).grid(row=3, column=0, sticky="w", pady=t.px(2))
+        ).grid(row=4, column=0, sticky="w", pady=t.px(2))
 
         ttk.Checkbutton(
             cb,
             text="Показывать закрытые сверки при запуске",
             variable=self.var_show_closed,
-        ).grid(row=4, column=0, sticky="w", pady=t.px(2))
+        ).grid(row=5, column=0, sticky="w", pady=t.px(2))
 
-        # === 3. Правая колонка: Сканер (COM-порт) ===
-        card_com = CardFrame(wrap, t, title="Сканер (COM-порт)", padding=(12, 10))
-        card_com.grid(row=0, column=1, sticky="nsew", padx=(t.px(6), 0), pady=(0, t.px(10)))
-        comb = card_com.body
-        comb.columnconfigure(1, weight=1)
-
-        try:
-            port_disp = current_port or "не выбран"
-            self.lbl_com_state = tk.Label(
-                comb,
-                text=f"Состояние: {'Подключен (' + port_disp + ')' if is_connected else 'Отключен'}",
-                bg=c["bg_card"],
-                fg=c["ok_fg"] if is_connected else c["text_secondary"],
-                font=(t.font_ui, 9, "bold"),
-                anchor="w",
-            )
-            self.lbl_com_state.grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, t.px(6)))
-
-            ttk.Label(comb, text="COM-порт:").grid(row=1, column=0, sticky="w", padx=(0, t.px(8)))
-            self.cmb_port = ttk.Combobox(
-                comb, textvariable=self.var_port, values=ports, state="readonly", width=12
-            )
-            self.cmb_port.grid(row=1, column=1, sticky="ew", padx=(0, t.px(6)))
-
-            com_btns = tk.Frame(comb, bg=c["bg_card"])
-            com_btns.grid(row=1, column=2, sticky="e")
-            ttk.Button(com_btns, text="Обновить", command=self._refresh_ports).pack(side="left", padx=(0, t.px(4)))
-            self.btn_com_toggle = ttk.Button(
-                com_btns,
-                text="Отключить" if is_connected else "Подключить",
-                command=lambda: self._toggle_com(is_connected),
-            )
-            self.btn_com_toggle.pack(side="left")
-
-            ttk.Label(comb, text="Скорость:").grid(
-                row=2, column=0, sticky="w", padx=(0, t.px(8)), pady=(t.px(6), 0)
-            )
-            ttk.Combobox(
-                comb,
-                textvariable=self.var_baudrate,
-                values=["9600", "19200", "38400", "57600", "115200"],
-                state="readonly",
-                width=12,
-            ).grid(row=2, column=1, sticky="ew", pady=(t.px(6), 0))
-
-            ttk.Checkbutton(
-                comb,
-                text="Автоподключение при запуске",
-                variable=self.var_auto_connect,
-            ).grid(row=3, column=0, columnspan=3, sticky="w", pady=(t.px(8), 0))
-        except Exception as exc:
-            tk.Label(comb, text=f"Ошибка COM-блока: {exc}", bg=c["bg_card"], fg=c["err_fg"]).grid(row=0, column=0, sticky="w")
-
-        # === 4. Правая колонка: Дисклеймер и сброс ===
-        card_sys = CardFrame(wrap, t, title="Информация и сброс данных", padding=(12, 10))
-        card_sys.grid(row=1, column=1, sticky="nsew", padx=(t.px(6), 0), pady=(0, t.px(10)))
+        # === 3. Информация и сброс данных ===
+        card_sys = CardFrame(wrap, t, title="3. Информация и сброс данных", padding=(14, 10))
+        card_sys.grid(row=2, column=0, sticky="ew", pady=(0, t.px(12)))
         sysb = card_sys.body
         sysb.columnconfigure(0, weight=1)
 
@@ -256,7 +194,7 @@ class SettingsDialog(tk.Toplevel):
             fg=c["text_muted"],
             font=(t.font_ui, 8),
             justify="left",
-            wraplength=t.px(360),
+            wraplength=t.px(470),
             anchor="w",
         ).grid(row=0, column=0, sticky="ew", pady=(0, t.px(10)))
 
@@ -267,33 +205,13 @@ class SettingsDialog(tk.Toplevel):
             command=self._handle_hard_reset,
         ).grid(row=1, column=0, sticky="w")
 
-        # === Нижние кнопки Сохранить / Отмена ===
+        # === Нижние кнопки ===
         footer = tk.Frame(wrap, bg=c["bg_page"])
-        footer.grid(row=2, column=0, columnspan=2, sticky="ew")
+        footer.grid(row=3, column=0, sticky="ew")
         ttk.Button(footer, text="Отмена", command=self.destroy).pack(side="right")
         ttk.Button(
             footer, text="Сохранить настройки", style="Accent.TButton", command=self._save_and_close
         ).pack(side="right", padx=(0, t.px(8)))
-
-    def _refresh_ports(self) -> None:
-        ports = self._on_refresh_ports()
-        self.cmb_port["values"] = ports
-        if ports and self.var_port.get() not in ports:
-            self.var_port.set(ports[0])
-
-    def _toggle_com(self, _initial: bool) -> None:
-        if self.btn_com_toggle.cget("text") == "Отключить":
-            self._on_disconnect_port()
-            self.btn_com_toggle.config(text="Подключить")
-            self.lbl_com_state.config(text="Состояние: Отключен", fg=self.c["text_secondary"])
-        else:
-            port = self.var_port.get()
-            if not port:
-                messagebox.showwarning("Сканер", "Не выбран COM-порт.", parent=self)
-                return
-            if self._on_connect_port(port):
-                self.btn_com_toggle.config(text="Отключить")
-                self.lbl_com_state.config(text=f"Состояние: Подключен ({port})", fg=self.c["ok_fg"])
 
     def _handle_hard_reset(self) -> None:
         if not messagebox.askyesno(
@@ -312,10 +230,6 @@ class SettingsDialog(tk.Toplevel):
         self.destroy()
 
     def _save_and_close(self) -> None:
-        try:
-            baud = int(self.var_baudrate.get())
-        except ValueError:
-            baud = 9600
         updated = AppSettings(
             sound_enabled=self.var_sound_enabled.get(),
             error_sound_file=self.var_error_sound.get(),
@@ -324,7 +238,7 @@ class SettingsDialog(tk.Toplevel):
             default_search_mode=self.var_default_mode.get(),
             search_archive=self.var_search_archive.get(),
             auto_connect_com=self.var_auto_connect.get(),
-            com_baudrate=baud,
+            com_baudrate=self._settings.com_baudrate,
             auto_focus_input=self.var_auto_focus.get(),
             show_closed_on_start=self.var_show_closed.get(),
             sessions_sort_by=self._settings.sessions_sort_by,

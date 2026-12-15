@@ -148,19 +148,11 @@ class TkScannerWindow:
             play_sound_async(self.settings.success_sound_file)
 
     def _open_settings(self) -> None:
-        ports = list_available_ports()
-        self.header.set_ports(ports)
         SettingsDialog(
             parent=self.root,
             theme=self.theme,
             settings=self.settings,
-            ports=ports,
-            current_port=self.port_var.get(),
-            is_connected=self.scanner.is_connected,
             on_apply=self._apply_settings,
-            on_refresh_ports=list_available_ports,
-            on_connect_port=self._connect_port_from_settings,
-            on_disconnect_port=self._disconnect_port_from_settings,
             on_hard_reset=self._hard_reset,
         )
 
@@ -173,14 +165,6 @@ class TkScannerWindow:
         self.scanner._baudrate = updated.com_baudrate
         if baud_changed and self.scanner.is_connected and self.scanner.port_name:
             self._connect_port(self.scanner.port_name, silent=True)
-
-    def _connect_port_from_settings(self, port: str) -> bool:
-        self.port_var.set(port)
-        return self._connect_port(port, silent=False)
-
-    def _disconnect_port_from_settings(self) -> None:
-        self.scanner.disconnect()
-        self.header.set_connection_state("disconnected", "Отключен")
 
     def _hard_reset(self) -> None:
         self.session_mgr.clear_all()
