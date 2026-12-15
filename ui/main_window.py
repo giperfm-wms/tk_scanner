@@ -184,6 +184,14 @@ class TkScannerWindow:
 
     def _hard_reset(self) -> None:
         self.session_mgr.clear_all()
+        if os.path.isdir(self.sessions_dir):
+            for fname in os.listdir(self.sessions_dir):
+                fpath = os.path.join(self.sessions_dir, fname)
+                if os.path.isfile(fpath) and fname.endswith(".json"):
+                    try:
+                        os.remove(fpath)
+                    except Exception:
+                        pass
         self.settings = self.settings_mgr.reset()
         self.current_session = None
         self.show_closed_var.set(self.settings.show_closed_on_start)
@@ -333,6 +341,7 @@ class TkScannerWindow:
             date_filter=date_filter,
         )
         self.workspace.refresh_tables(self.current_session.scan_log, reverse_rows)
+        self.workspace.refresh_files(self.current_session, os.path.exists)
         found, total = self.reconciler.get_filtered_progress(
             self.current_session.scan_log,
             date_filter=date_filter,

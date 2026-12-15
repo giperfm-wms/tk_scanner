@@ -96,11 +96,12 @@ class SettingsDialog(tk.Toplevel):
 
         wrap = tk.Frame(self, bg=c["bg_page"])
         wrap.pack(fill="both", expand=True, padx=t.px(14), pady=t.px(12))
-        wrap.columnconfigure(0, weight=1)
+        wrap.columnconfigure(0, weight=1, uniform="settings_cols")
+        wrap.columnconfigure(1, weight=1, uniform="settings_cols")
 
-        # === 1. Звуковые уведомления ===
+        # === 1. Левая колонка: Звуковые уведомления ===
         card_snd = CardFrame(wrap, t, title="Звуковые уведомления", padding=(12, 10))
-        card_snd.grid(row=0, column=0, sticky="ew", pady=(0, t.px(10)))
+        card_snd.grid(row=0, column=0, sticky="nsew", padx=(0, t.px(6)), pady=(0, t.px(10)))
         sb = card_snd.body
         sb.columnconfigure(1, weight=1)
 
@@ -110,41 +111,41 @@ class SettingsDialog(tk.Toplevel):
             variable=self.var_sound_enabled,
         ).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, t.px(6)))
 
-        ttk.Label(sb, text="Звук ошибки / ШК не найден:").grid(
+        ttk.Label(sb, text="Звук ошибки / не найден:").grid(
             row=1, column=0, sticky="w", padx=(0, t.px(8)), pady=t.px(3)
         )
         self.cmb_err_snd = ttk.Combobox(
-            sb, textvariable=self.var_error_sound, values=sounds, state="readonly", width=24
+            sb, textvariable=self.var_error_sound, values=sounds, state="readonly", width=18
         )
         self.cmb_err_snd.grid(row=1, column=1, sticky="ew", padx=(0, t.px(6)), pady=t.px(3))
         ttk.Button(
-            sb, text="Проверить", command=lambda: play_sound_async(self.var_error_sound.get())
+            sb, text="Тест", command=lambda: play_sound_async(self.var_error_sound.get())
         ).grid(row=1, column=2, sticky="e", pady=t.px(3))
 
         ttk.Checkbutton(
             sb,
-            text="Звук при успешном скане:",
+            text="Звук успеха:",
             variable=self.var_success_sound_enabled,
         ).grid(row=2, column=0, sticky="w", padx=(0, t.px(8)), pady=t.px(3))
         self.cmb_ok_snd = ttk.Combobox(
-            sb, textvariable=self.var_success_sound, values=sounds, state="readonly", width=24
+            sb, textvariable=self.var_success_sound, values=sounds, state="readonly", width=18
         )
         self.cmb_ok_snd.grid(row=2, column=1, sticky="ew", padx=(0, t.px(6)), pady=t.px(3))
         ttk.Button(
-            sb, text="Проверить", command=lambda: play_sound_async(self.var_success_sound.get())
+            sb, text="Тест", command=lambda: play_sound_async(self.var_success_sound.get())
         ).grid(row=2, column=2, sticky="e", pady=t.px(3))
 
-        # === 2. Сканирование и поиск ===
+        # === 2. Левая колонка: Сканирование и поведение ===
         card_scan = CardFrame(wrap, t, title="Сканирование и поведение", padding=(12, 10))
-        card_scan.grid(row=1, column=0, sticky="ew", pady=(0, t.px(10)))
+        card_scan.grid(row=1, column=0, sticky="nsew", padx=(0, t.px(6)), pady=(0, t.px(10)))
         cb = card_scan.body
-        cb.columnconfigure(1, weight=1)
+        cb.columnconfigure(0, weight=1)
 
         ttk.Label(cb, text="Режим поиска при запуске:").grid(
-            row=0, column=0, sticky="w", padx=(0, t.px(10)), pady=(0, t.px(6))
+            row=0, column=0, sticky="w", pady=(0, t.px(4))
         )
         mode_row = tk.Frame(cb, bg=c["bg_card"])
-        mode_row.grid(row=0, column=1, sticky="w", pady=(0, t.px(6)))
+        mode_row.grid(row=1, column=0, sticky="w", pady=(0, t.px(8)))
         ttk.Radiobutton(
             mode_row, text="По части строки", variable=self.var_default_mode, value="partial"
         ).pack(side="left", padx=(0, t.px(12)))
@@ -153,7 +154,7 @@ class SettingsDialog(tk.Toplevel):
         ).pack(side="left")
 
         arch_row = tk.Frame(cb, bg=c["bg_card"])
-        arch_row.grid(row=1, column=0, columnspan=2, sticky="w", pady=(0, t.px(4)))
+        arch_row.grid(row=2, column=0, sticky="w", pady=(0, t.px(4)))
         ttk.Checkbutton(
             arch_row,
             text="Искать также в archive (прошлые датасеты)",
@@ -179,19 +180,19 @@ class SettingsDialog(tk.Toplevel):
 
         ttk.Checkbutton(
             cb,
-            text="Автофокус на поле ввода ШК после переключения сверки",
+            text="Автофокус на поле ШК после переключения сверки",
             variable=self.var_auto_focus,
-        ).grid(row=2, column=0, columnspan=2, sticky="w", pady=t.px(2))
+        ).grid(row=3, column=0, sticky="w", pady=t.px(2))
 
         ttk.Checkbutton(
             cb,
-            text="Показывать закрытые сверки при запуске программы",
+            text="Показывать закрытые сверки при запуске",
             variable=self.var_show_closed,
-        ).grid(row=3, column=0, columnspan=2, sticky="w", pady=t.px(2))
+        ).grid(row=4, column=0, sticky="w", pady=t.px(2))
 
-        # === 3. Настройки и состояние COM-сканера ===
+        # === 3. Правая колонка: Сканер (COM-порт) ===
         card_com = CardFrame(wrap, t, title="Сканер (COM-порт)", padding=(12, 10))
-        card_com.grid(row=2, column=0, sticky="ew", pady=(0, t.px(10)))
+        card_com.grid(row=0, column=1, sticky="nsew", padx=(t.px(6), 0), pady=(0, t.px(10)))
         comb = card_com.body
         comb.columnconfigure(1, weight=1)
 
@@ -209,7 +210,7 @@ class SettingsDialog(tk.Toplevel):
         self.cmb_port = ttk.Combobox(
             comb, textvariable=self.var_port, values=ports, state="readonly", width=14
         )
-        self.cmb_port.grid(row=1, column=1, sticky="w", padx=(0, t.px(6)))
+        self.cmb_port.grid(row=1, column=1, sticky="ew", padx=(0, t.px(6)))
 
         com_btns = tk.Frame(comb, bg=c["bg_card"])
         com_btns.grid(row=1, column=2, sticky="e")
@@ -230,17 +231,17 @@ class SettingsDialog(tk.Toplevel):
             values=["9600", "19200", "38400", "57600", "115200"],
             state="readonly",
             width=14,
-        ).grid(row=2, column=1, sticky="w", pady=(t.px(6), 0))
+        ).grid(row=2, column=1, sticky="ew", pady=(t.px(6), 0))
 
         ttk.Checkbutton(
             comb,
-            text="Автоматически подключаться к первому порту при запуске",
+            text="Автоподключение к первому порту при запуске",
             variable=self.var_auto_connect,
-        ).grid(row=3, column=0, columnspan=3, sticky="w", pady=(t.px(6), 0))
+        ).grid(row=3, column=0, columnspan=3, sticky="w", pady=(t.px(8), 0))
 
-        # === 4. Дисклеймер и сброс ===
+        # === 4. Правая колонка: Дисклеймер и сброс ===
         card_sys = CardFrame(wrap, t, title="Информация и сброс данных", padding=(12, 10))
-        card_sys.grid(row=3, column=0, sticky="ew", pady=(0, t.px(10)))
+        card_sys.grid(row=1, column=1, sticky="nsew", padx=(t.px(6), 0), pady=(0, t.px(10)))
         sysb = card_sys.body
         sysb.columnconfigure(0, weight=1)
 
@@ -251,20 +252,20 @@ class SettingsDialog(tk.Toplevel):
             fg=c["text_muted"],
             font=(t.font_ui, 8),
             justify="left",
-            wraplength=t.px(480),
+            wraplength=t.px(360),
             anchor="w",
-        ).grid(row=0, column=0, sticky="ew", pady=(0, t.px(8)))
+        ).grid(row=0, column=0, sticky="ew", pady=(0, t.px(10)))
 
         ttk.Button(
             sysb,
-            text="Удалить все сверки и сбросить настройки (Hard Reset)",
+            text="Удалить все сверки и сбросить настройки",
             style="Danger.TButton",
             command=self._handle_hard_reset,
         ).grid(row=1, column=0, sticky="w")
 
         # === Нижние кнопки Сохранить / Отмена ===
         footer = tk.Frame(wrap, bg=c["bg_page"])
-        footer.grid(row=4, column=0, sticky="ew")
+        footer.grid(row=2, column=0, columnspan=2, sticky="ew")
         ttk.Button(footer, text="Отмена", command=self.destroy).pack(side="right")
         ttk.Button(
             footer, text="Сохранить настройки", style="Accent.TButton", command=self._save_and_close

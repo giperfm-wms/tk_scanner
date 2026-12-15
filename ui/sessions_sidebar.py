@@ -168,8 +168,19 @@ class SessionsSidebar(CardFrame):
         frame.columnconfigure(4, weight=2, minsize=t.px(82))   # Статус
 
     def _on_mousewheel(self, event: tk.Event) -> None:
+        top, bot = self._canvas.yview()
+        if top <= 0.0 and bot >= 1.0:
+            return
         delta = -1 if event.delta > 0 else 1
+        if delta < 0 and top <= 0.0:
+            self._canvas.yview_moveto(0.0)
+            return
+        if delta > 0 and bot >= 1.0:
+            return
         self._canvas.yview_scroll(delta, "units")
+        new_top, _ = self._canvas.yview()
+        if new_top < 0.0:
+            self._canvas.yview_moveto(0.0)
 
     def set_sort_indicator(self, sort_by: str, sort_desc: bool) -> None:
         self._sort_by = sort_by
@@ -344,3 +355,7 @@ class SessionsSidebar(CardFrame):
         else:
             self.btn_close_reopen.config(state="disabled", text="Завершить сверку")
             self.btn_delete.config(state="disabled")
+
+        self._rows_frame.update_idletasks()
+        self._canvas.configure(scrollregion=self._canvas.bbox("all"))
+        self._canvas.yview_moveto(0.0)

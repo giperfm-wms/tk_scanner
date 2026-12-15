@@ -100,7 +100,7 @@ class WorkspacePanel(tk.Frame):
             self._meta_vals[key] = val
 
         meta_row2 = tk.Frame(meta_box, bg=c["bg_subtle"])
-        meta_row2.pack(fill="x", pady=(theme.px(4), 0))
+        meta_row2.pack(fill="x", pady=(theme.px(5), 0))
 
         for key, title in (
             ("started", "Начата"),
@@ -118,6 +118,22 @@ class WorkspacePanel(tk.Frame):
             )
             val.pack(side="left")
             self._meta_vals[key] = val
+
+        date_box = tk.Frame(meta_row2, bg=c["bg_subtle"])
+        date_box.pack(side="right")
+        tk.Label(
+            date_box, text="Дата из акта:", bg=c["bg_subtle"], fg=c["text_muted"],
+            font=(theme.font_ui, 8),
+        ).pack(side="left", padx=(0, theme.px(6)))
+        self.cmb_date_filter = ttk.Combobox(
+            date_box,
+            textvariable=self.date_filter_var,
+            values=[self.ALL_DATES_LABEL],
+            state="readonly",
+            width=13,
+        )
+        self.cmb_date_filter.pack(side="left")
+        self.cmb_date_filter.bind("<<ComboboxSelected>>", lambda _e: on_date_filter_change())
 
         # --- Ряд ввода штрихкода ---
         ttk.Label(body_top, text="ШК / номер:").grid(
@@ -161,22 +177,7 @@ class WorkspacePanel(tk.Frame):
         ).pack(side="left", padx=(0, theme.px(12)))
         ttk.Radiobutton(
             opts_row, text="Целый номер", variable=search_mode_var, value="exact"
-        ).pack(side="left", padx=(0, theme.px(18)))
-
-        date_box = tk.Frame(opts_row, bg=c["bg_card"])
-        date_box.pack(side="right")
-        ttk.Label(date_box, text="День отгрузки:", style="Muted.TLabel").pack(
-            side="left", padx=(0, theme.px(6))
-        )
-        self.cmb_date_filter = ttk.Combobox(
-            date_box,
-            textvariable=self.date_filter_var,
-            values=[self.ALL_DATES_LABEL],
-            state="readonly",
-            width=14,
-        )
-        self.cmb_date_filter.pack(side="left")
-        self.cmb_date_filter.bind("<<ComboboxSelected>>", lambda _e: on_date_filter_change())
+        ).pack(side="left")
 
         # --- Баннер результата ---
         self.banner = StatusBanner(body_top, theme)
@@ -326,23 +327,25 @@ class WorkspacePanel(tk.Frame):
         frame.columnconfigure(0, weight=1)
         frame.rowconfigure(0, weight=1)
 
-        cols = ("file", "tk", "date", "unique", "rows", "status")
+        cols = ("file", "tk", "date", "added", "unique", "rows", "status")
         self.tree_files = ttk.Treeview(frame, columns=cols, show="headings", selectmode="browse")
         headings = {
             "file": "Файл",
             "tk": "ТК",
             "date": "Дата акта",
+            "added": "Дата добавления",
             "unique": "Уник. кодов",
             "rows": "Всего строк",
             "status": "Статус",
         }
         col_specs = [
-            ("file", t.px(230), t.px(140), "w", True),
-            ("tk", t.px(90), t.px(70), "center", False),
-            ("date", t.px(95), t.px(80), "center", False),
-            ("unique", t.px(95), t.px(75), "center", False),
-            ("rows", t.px(95), t.px(75), "center", False),
-            ("status", t.px(210), t.px(120), "w", True),
+            ("file", t.px(195), t.px(120), "w", True),
+            ("tk", t.px(75), t.px(60), "center", False),
+            ("date", t.px(88), t.px(75), "center", False),
+            ("added", t.px(122), t.px(105), "center", False),
+            ("unique", t.px(84), t.px(68), "center", False),
+            ("rows", t.px(84), t.px(68), "center", False),
+            ("status", t.px(175), t.px(120), "center", True),
         ]
         for col, width, minw, anchor, stretch in col_specs:
             self.tree_files.heading(
@@ -351,6 +354,10 @@ class WorkspacePanel(tk.Frame):
                 command=lambda k=col: sort_treeview(self.tree_files, k, False),
             )
             self.tree_files.column(col, width=width, minwidth=minw, anchor=anchor, stretch=stretch)
+
+        self.tree_files.tag_configure("found", background=c["ok_bg"], foreground=c["ok_fg"])
+        self.tree_files.tag_configure("partial_dalli", background=c["warn_bg"], foreground=c["warn_fg"])
+        self.tree_files.tag_configure("missing", background=c["err_bg"], foreground=c["err_fg"])
 
         scroll = ttk.Scrollbar(frame, orient="vertical", command=self.tree_files.yview)
         self.tree_files.configure(yscrollcommand=scroll.set)
@@ -481,10 +488,40 @@ class WorkspacePanel(tk.Frame):
             self.tabs.set_label("files", "Файлы акта (0)")
             return
 
+        found_rows = {
+            e["dataset_row"]
+            for e in sess.scan_log
+            if e.get("status") == "НАЙДЕНО" and isinstance(e.get("dataset_row"), int)
+        }
+        file_totals: Dict[str, int] = {}
+        file_found: Dict[str, int] = {}
+        for idx, rec in enumerate(sess.records, start=1):
+            fname = rec.source_file
+            file_totals[fname] = file_totals.get(fname, 0) + 1
+            if idx in found_rows:
+                file_found[fname] = file_found.get(fname, 0) + 1
+
         for sf in sess.source_files:
-            status = "OK" if not sf.error else f"Ошибка: {sf.error}"
+            added_str = format_full_dt(sf.added_at or sess.created_at)
+            total_f = file_totals.get(sf.file_name, sf.row_count)
+            found_f = file_found.get(sf.file_name, 0)
+
+            if sf.error:
+                status = f"Ошибка: {sf.error}"
+                tag = "missing"
+            elif total_f > 0 and found_f >= total_f:
+                status = f"Отсканировано всё ({found_f}/{total_f})"
+                tag = "found"
+            elif found_f > 0:
+                status = f"В работе ({found_f}/{total_f})"
+                tag = "partial_dalli"
+            else:
+                status = f"Не отсканировано (0/{total_f})"
+                tag = "missing"
+
             if sf.file_path and not exists_fn(sf.file_path):
-                status += " (исходный файл не найден)"
+                status += " • нет PDF"
+
             iid = self.tree_files.insert(
                 "",
                 "end",
@@ -492,10 +529,12 @@ class WorkspacePanel(tk.Frame):
                     sf.file_name,
                     sf.tk,
                     sf.act_date or "-",
+                    added_str,
                     sf.unique_tk_codes,
                     sf.row_count,
                     status,
                 ),
+                tags=(tag,),
             )
             self._file_paths_by_iid[iid] = sf.file_path
 

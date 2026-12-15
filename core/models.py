@@ -91,6 +91,7 @@ class SessionFileInfo:
     unique_tk_codes: int = 0
     row_count: int = 0
     error: Optional[str] = None
+    added_at: str = field(default_factory=now_iso)
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -105,6 +106,7 @@ class SessionFileInfo:
             unique_tk_codes=int(data.get("unique_tk_codes", 0) or 0),
             row_count=int(data.get("row_count", 0) or 0),
             error=data.get("error"),
+            added_at=str(data.get("added_at") or ""),
         )
 
     @classmethod
@@ -117,6 +119,7 @@ class SessionFileInfo:
             unique_tk_codes=res.unique_tk_codes,
             row_count=len(res.records),
             error=res.error,
+            added_at=now_iso(),
         )
 
 

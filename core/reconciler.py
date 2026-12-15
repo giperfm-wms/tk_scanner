@@ -45,7 +45,8 @@ class Reconciler:
 
     @staticmethod
     def record_date(rec: ShipmentRecord) -> str:
-        return (rec.order_date or rec.act_date or "").strip()
+        """Возвращает дату акта приёма-передачи (не дату заказа)."""
+        return (rec.act_date or "").strip()
 
     def get_available_dates(self) -> List[str]:
         """Возвращает отсортированный список уникальных дат отгрузки из записей."""
