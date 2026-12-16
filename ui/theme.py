@@ -3,7 +3,7 @@ import os
 import sys
 import tkinter as tk
 from tkinter import font as tkfont, ttk
-from typing import Dict, Optional
+from typing import Dict, Optional, Tuple
 
 from core.paths import resource_path
 
@@ -96,7 +96,7 @@ class AppTheme:
         """Масштабирует пиксельный размер с учётом системного DPI."""
         return int(round(value * self.scale))
 
-    def _resolve_fonts(self) -> tuple[str, str]:
+    def _resolve_fonts(self) -> Tuple[str, str]:
         fallback_ui = "Segoe UI" if sys.platform.startswith("win") else "DejaVu Sans"
         fallback_mono = "Consolas" if sys.platform.startswith("win") else "DejaVu Sans Mono"
         try:

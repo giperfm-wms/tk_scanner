@@ -1,6 +1,6 @@
 import tkinter as tk
 from tkinter import ttk
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 from core.models import ReconciliationSession, format_full_dt
 from ui.theme import AppTheme
@@ -228,7 +228,7 @@ class SessionsSidebar(CardFrame):
         )
         self._ctx_menu.tk_popup(event.x_root, event.y_root)
 
-    def _status_colors(self, status_label: str) -> tuple[str, str]:
+    def _status_colors(self, status_label: str) -> Tuple[str, str]:
         c = self.theme.colors
         if status_label == "Готово":
             return c["ok_bg"], c["ok_fg"]

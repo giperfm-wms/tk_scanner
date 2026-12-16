@@ -1,6 +1,16 @@
 @echo off
 chcp 1251 > nul
 
+set "PY_CMD=python"
+py -3.8 --version > nul 2>&1
+if %errorlevel%==0 (
+    set "PY_CMD=py -3.8"
+    echo [INFO] Найден Python 3.8 — сборка будет совместима с Windows 7/8/10/11.
+) else (
+    echo [WARN] Python 3.8 не найден, используется текущий python.
+    echo [WARN] Для запуска EXE на Windows 7 установите Python 3.8.10.
+)
+
 set "START_MSG=Начинаю установку библиотек и сборку проекта. Пожалуйста, подождите..."
 set "STEP1_MSG=[1/2] Установка зависимостей..."
 set "STEP2_MSG=[2/2] Сборка EXE-файла..."
@@ -9,8 +19,8 @@ set "DONE_MSG=Готово! EXE находится в папке dist\TK_Scanner.exe"
 echo %START_MSG%
 echo.
 
-call :RunWithSingleLine "%STEP1_MSG%" "python -m pip install -r requirements.txt"
-call :RunWithSingleLine "%STEP2_MSG%" "python -m PyInstaller --noconfirm --onefile --windowed --icon assets\icon.ico --add-data assets;assets --add-data sounds;sounds --name TK_Scanner app.py"
+call :RunWithSingleLine "%STEP1_MSG%" "%PY_CMD% -m pip install -r requirements.txt"
+call :RunWithSingleLine "%STEP2_MSG%" "%PY_CMD% -m PyInstaller --noconfirm --onefile --windowed --icon assets\icon.ico --add-data assets;assets --add-data sounds;sounds --name TK_Scanner app.py"
 
 echo.
 echo %DONE_MSG%
