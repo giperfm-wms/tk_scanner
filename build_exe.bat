@@ -15,12 +15,14 @@ if "%TARGET_CHOICE%"=="2" goto :TargetWin7
 :TargetWin10
 set "PY_CMD=python"
 set "OUT_NAME=TK_Scanner"
+set "REQ_FILE=requirements.txt"
 set "TARGET_LABEL=Windows 10 / 11 - текущий Python"
 goto :CheckPython
 
 :TargetWin7
 set "PY_CMD=py -3.8"
 set "OUT_NAME=TK_Scanner_Win7"
+set "REQ_FILE=requirements-win7.txt"
 set "TARGET_LABEL=Windows 7 / 8 / 8.1 - Python 3.8"
 goto :CheckPython
 
@@ -38,7 +40,7 @@ echo.
 echo Начинаю установку библиотек и сборку %OUT_NAME%.exe...
 echo.
 
-call :RunWithSingleLine "[1/2] Установка зависимостей..." "%PY_CMD% -m pip install -r requirements.txt"
+call :RunWithSingleLine "[1/2] Установка зависимостей..." "%PY_CMD% -m pip install -r %REQ_FILE%"
 call :RunWithSingleLine "[2/2] Сборка %OUT_NAME%.exe..." "%PY_CMD% -m PyInstaller --noconfirm --onefile --windowed --icon assets\icon.ico --add-data assets;assets --add-data sounds;sounds --name %OUT_NAME% app.py"
 
 echo.
