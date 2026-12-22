@@ -24,6 +24,20 @@ ARCHIVE_INFO_TEXT = (
     "в каком вчерашнем файле (например, acts_2026-12-14_180500.xlsx) этот заказ был отгружен."
 )
 
+YANDEX_MULTIPLACE_INFO_TEXT = (
+    "Временный режим для многоместных отправлений Яндекс:\n\n"
+    "1. Зачем нужен:\n"
+    "Пока в PDF-актах Яндекса у многоместных заказов нет отдельных кодов мест "
+    "(вида 12345-1, 12345-2), но в таблице указано количество мест (например, 2).\n\n"
+    "2. Как работает (только для ТК Яндекс):\n"
+    "• 1-й скан ШК → засчитывается как 1/2 (ЧАСТИЧНО, без ошибки).\n"
+    "• 2-й скан того же ШК → засчитывается как 2/2 (НАЙДЕНО).\n"
+    "• 3-й скан того же ШК → выдаёт «ПОВТОР СКАНИРОВАНИЯ» и звук ошибки.\n\n"
+    "Для всех остальных ТК (5 Пост, СДЭК, Далли, Логсис) любой повтор без "
+    "привязки к отдельному коду места по-прежнему считается ошибкой.\n\n"
+    "Режим временный — когда Яндекс добавит суффиксы мест в акты, его можно будет отключить."
+)
+
 DISCLAIMER_TEXT = (
     "Данные датасета формируются автоматически на основе извлечённой из PDF информации и не являются "
     "истиной в последней инстанции — обязательно сверяйте количество строк и уникальных кодов, "
@@ -63,6 +77,7 @@ class SettingsDialog(tk.Toplevel):
         self.var_auto_connect = tk.BooleanVar(value=settings.auto_connect_com)
         self.var_auto_focus = tk.BooleanVar(value=settings.auto_focus_input)
         self.var_show_closed = tk.BooleanVar(value=settings.show_closed_on_start)
+        self.var_yandex_repeat = tk.BooleanVar(value=settings.yandex_multiplace_by_repeat)
 
         self._build_ui()
         self._center_over_parent(parent)
@@ -186,6 +201,29 @@ class SettingsDialog(tk.Toplevel):
             variable=self.var_show_closed,
         ).grid(row=5, column=0, sticky="w", pady=t.px(2))
 
+        ydx_row = tk.Frame(cb, bg=c["bg_card"])
+        ydx_row.grid(row=6, column=0, sticky="w", pady=(t.px(4), 0))
+        ttk.Checkbutton(
+            ydx_row,
+            text="Яндекс (временно): считать повторный скан за следующее место",
+            variable=self.var_yandex_repeat,
+        ).pack(side="left")
+        btn_ydx_info = tk.Label(
+            ydx_row,
+            image=info_img if info_img else None,
+            text="" if info_img else "(i)",
+            bg=c["bg_card"],
+            fg=c["blue"],
+            font=(t.font_ui, 9, "bold"),
+            cursor="hand2",
+            padx=t.px(6),
+        )
+        btn_ydx_info.pack(side="left")
+        btn_ydx_info.bind(
+            "<Button-1>",
+            lambda _e: messagebox.showinfo("Режим мест для Яндекс", YANDEX_MULTIPLACE_INFO_TEXT, parent=self),
+        )
+
         # === 3. Информация и сброс данных ===
         card_sys = CardFrame(wrap, t, title="3. Информация и сброс данных", padding=(14, 10))
         card_sys.grid(row=2, column=0, sticky="ew", pady=(0, t.px(12)))
@@ -246,6 +284,7 @@ class SettingsDialog(tk.Toplevel):
             com_baudrate=self._settings.com_baudrate,
             auto_focus_input=self.var_auto_focus.get(),
             show_closed_on_start=self.var_show_closed.get(),
+            yandex_multiplace_by_repeat=self.var_yandex_repeat.get(),
             sessions_sort_by=self._settings.sessions_sort_by,
             sessions_sort_desc=self._settings.sessions_sort_desc,
         )

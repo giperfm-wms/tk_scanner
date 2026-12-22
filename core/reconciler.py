@@ -134,6 +134,7 @@ class Reconciler:
         partial: bool,
         search_archive: bool,
         archive_dir: str,
+        yandex_multiplace_by_repeat: bool = False,
     ) -> ScanOutcome:
         now_str = datetime.datetime.now().strftime("%H:%M:%S")
         mode_label = "По части" if partial else "Целый"
@@ -180,6 +181,51 @@ class Reconciler:
                 else:
                     status_key = "НАЙДЕНО"
                     status_disp = f"НАЙДЕНО ({scanned_cnt}/{total_cnt})"
+                    kind = "ok"
+            elif (
+                yandex_multiplace_by_repeat
+                and rec.tk == "Яндекс"
+                and rec.places.isdigit()
+                and int(rec.places) > 1
+            ):
+                total_cnt = int(rec.places)
+                prev_cnt = sum(
+                    1
+                    for e in session.scan_log
+                    if e.get("dataset_row") == row_idx
+                    and e.get("status") in ("ЧАСТИЧНО", "НАЙДЕНО")
+                )
+                if prev_cnt >= total_cnt:
+                    entry = {
+                        "time": now_str,
+                        "scanned": code,
+                        "mode": mode_label,
+                        "status": "ПОВТОР",
+                        "status_display": f"ПОВТОР ({total_cnt}/{total_cnt})",
+                        "dataset_row": row_idx,
+                        "source": rec.source_file,
+                        "record": rec,
+                    }
+                    session.scan_log.append(entry)
+                    return ScanOutcome(
+                        kind="error",
+                        banner_title=f"ПОВТОР СКАНИРОВАНИЯ — ШК: {code}",
+                        banner_detail=(
+                            f"Все места уже отсканированы ({total_cnt}/{total_cnt})  •  "
+                            f"ТК: {rec.tk}  •  Наш заказ: {rec.our_code or '-'}  •  Строка №{row_idx}"
+                        ),
+                        log_entry=entry,
+                        dataset_row=row_idx,
+                    )
+
+                new_cnt = prev_cnt + 1
+                if new_cnt < total_cnt:
+                    status_key = "ЧАСТИЧНО"
+                    status_disp = f"ЧАСТИЧНО ({new_cnt}/{total_cnt})"
+                    kind = "warn"
+                else:
+                    status_key = "НАЙДЕНО"
+                    status_disp = f"НАЙДЕНО ({new_cnt}/{total_cnt})"
                     kind = "ok"
             else:
                 prev_time = next(
@@ -287,12 +333,16 @@ class Reconciler:
         scan_log: List[dict],
         dalli_scanned_places: Dict[int, Set[str]],
         date_filter: Optional[str] = None,
+        yandex_multiplace_by_repeat: bool = False,
     ) -> List[Tuple[tuple, str]]:
         """Формирует строки последовательной сверки: [(values_tuple, tag)]."""
         found_times: Dict[int, str] = {}
+        scan_counts: Dict[int, int] = {}
         for e in scan_log:
             if e.get("status") in ("НАЙДЕНО", "ЧАСТИЧНО") and isinstance(e.get("dataset_row"), int):
-                found_times.setdefault(e["dataset_row"], e.get("time", ""))
+                r_id = e["dataset_row"]
+                found_times.setdefault(r_id, e.get("time", ""))
+                scan_counts[r_id] = scan_counts.get(r_id, 0) + 1
 
         rows: List[Tuple[tuple, str]] = []
         for idx, rec in enumerate(self.records, start=1):
@@ -304,9 +354,24 @@ class Reconciler:
                 and rec.places.isdigit()
                 and int(rec.places) > 1
             )
+            is_yandex_multi = (
+                yandex_multiplace_by_repeat
+                and rec.tk == "Яндекс"
+                and rec.places.isdigit()
+                and int(rec.places) > 1
+            )
             if is_dalli_multi:
                 total_places = int(rec.places)
                 scanned_cnt = len(dalli_scanned_places.get(idx, set()))
+                if scanned_cnt >= total_places:
+                    status, tag = f"НАЙДЕНО ({scanned_cnt}/{total_places})", "found"
+                elif scanned_cnt > 0:
+                    status, tag = f"ЧАСТИЧНО ({scanned_cnt}/{total_places})", "partial_dalli"
+                else:
+                    status, tag = f"НЕ НАЙДЕНО (0/{total_places})", "missing"
+            elif is_yandex_multi:
+                total_places = int(rec.places)
+                scanned_cnt = min(total_places, scan_counts.get(idx, 0))
                 if scanned_cnt >= total_places:
                     status, tag = f"НАЙДЕНО ({scanned_cnt}/{total_places})", "found"
                 elif scanned_cnt > 0:

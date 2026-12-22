@@ -16,6 +16,7 @@ class AppSettings:
     com_baudrate: int = 9600
     auto_focus_input: bool = True
     show_closed_on_start: bool = False
+    yandex_multiplace_by_repeat: bool = False
     sessions_sort_by: str = "date"         # "date" | "tk" | "status"
     sessions_sort_desc: bool = True
 
@@ -38,6 +39,7 @@ class AppSettings:
             com_baudrate=int(data.get("com_baudrate", defaults.com_baudrate) or defaults.com_baudrate),
             auto_focus_input=bool(data.get("auto_focus_input", defaults.auto_focus_input)),
             show_closed_on_start=bool(data.get("show_closed_on_start", defaults.show_closed_on_start)),
+            yandex_multiplace_by_repeat=bool(data.get("yandex_multiplace_by_repeat", defaults.yandex_multiplace_by_repeat)),
             sessions_sort_by=str(data.get("sessions_sort_by", defaults.sessions_sort_by))
             if data.get("sessions_sort_by") in ("date", "tk", "status")
             else defaults.sessions_sort_by,

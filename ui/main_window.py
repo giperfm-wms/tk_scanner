@@ -165,6 +165,7 @@ class TkScannerWindow:
         self.scanner._baudrate = updated.com_baudrate
         if baud_changed and self.scanner.is_connected and self.scanner.port_name:
             self._connect_port(self.scanner.port_name, silent=True)
+        self._refresh_workspace_tables()
 
     def _hard_reset(self) -> None:
         self.session_mgr.clear_all()
@@ -323,6 +324,7 @@ class TkScannerWindow:
             self.current_session.scan_log,
             self.current_session.dalli_scanned_places,
             date_filter=date_filter,
+            yandex_multiplace_by_repeat=self.settings.yandex_multiplace_by_repeat,
         )
         self.workspace.refresh_tables(
             self.current_session.scan_log,
@@ -606,6 +608,7 @@ class TkScannerWindow:
             partial=(self.search_mode_var.get() == "partial"),
             search_archive=self.settings.search_archive,
             archive_dir=self.archive_dir,
+            yandex_multiplace_by_repeat=self.settings.yandex_multiplace_by_repeat,
         )
         self.workspace.banner.set_status(outcome.kind, outcome.banner_title, outcome.banner_detail)
         self._play_outcome_sound(outcome.kind)
