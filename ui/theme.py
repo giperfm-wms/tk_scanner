@@ -45,9 +45,13 @@ COLORS: Dict[str, str] = {
 
 
 def enable_windows_dpi_awareness() -> None:
-    """Включает нативное DPI-масштабирование на Windows (убирает мыльность шрифтов)."""
+    """Включает нативное DPI-масштабирование и AppUserModelID для иконки на панели задач Windows."""
     if not sys.platform.startswith("win"):
         return
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("giperfm.tk_scanner.app")
+    except Exception:
+        pass
     try:
         ctypes.windll.shcore.SetProcessDpiAwareness(1)
     except Exception:
@@ -123,7 +127,9 @@ class AppTheme:
         png_path = resource_path(os.path.join("assets", "icon.png"))
         if sys.platform.startswith("win") and os.path.exists(ico_path):
             try:
+                self.root.iconbitmap(default=ico_path)
                 self.root.iconbitmap(ico_path)
+                return
             except Exception:
                 pass
         if os.path.exists(png_path):
