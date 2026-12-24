@@ -1,5 +1,7 @@
+import datetime
 import os
-from typing import List, Tuple
+import re
+from typing import Dict, List, Optional, Tuple
 import openpyxl
 from openpyxl.styles import Alignment, Font, PatternFill
 
@@ -64,6 +66,156 @@ def save_records_to_excel(records: List[ShipmentRecord], output_path: str) -> No
 
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
     wb.save(output_path)
+
+
+_LEGACY_PREFIX_RE = re.compile(r"^\d+\s*-\s*")
+
+
+def _normalize_excel_date(val) -> str:
+    if val is None:
+        return ""
+    if isinstance(val, datetime.datetime):
+        return val.strftime("%d.%m.%Y")
+    if isinstance(val, datetime.date):
+        return val.strftime("%d.%m.%Y")
+    s = str(val).strip()
+    m = re.match(r"^(\d{4})-(\d{2})-(\d{2})", s)
+    if m:
+        return f"{m.group(3)}.{m.group(2)}.{m.group(1)}"
+    return s
+
+
+def _clean_yandex_track_token(token: str) -> str:
+    s = token.strip()
+    if not s or s in ("-", "—", "None", "null"):
+        return ""
+    s = _LEGACY_PREFIX_RE.sub("", s).strip()
+    if not s or s in ("-", "—"):
+        return ""
+    return s.upper()
+
+
+def _parse_yandex_track_cell(raw_val) -> List[str]:
+    if raw_val is None:
+        return []
+    raw_str = str(raw_val).strip()
+    if not raw_str:
+        return []
+    result: List[str] = []
+    seen = set()
+    for part in re.split(r"[,;\n]+", raw_str):
+        cleaned = _clean_yandex_track_token(part)
+        if cleaned and cleaned not in seen:
+            seen.add(cleaned)
+            result.append(cleaned)
+    return result
+
+
+def _detect_yandex_track_columns(header: Optional[tuple]) -> Tuple[int, int, int]:
+    """Определяет индексы колонок (номер заказа, дата отгрузки, трек-номер)."""
+    idx_order, idx_date, idx_track = 0, 1, 2
+    if not header:
+        return idx_order, idx_date, idx_track
+    for idx, cell in enumerate(header):
+        name = str(cell or "").strip().lower()
+        if not name:
+            continue
+        if "номер" in name and "шк" not in name and "трек" not in name:
+            idx_order = idx
+        elif "дата" in name:
+            idx_date = idx
+        elif "шк" in name or "трек" in name or "грузомест" in name:
+            idx_track = idx
+    return idx_order, idx_date, idx_track
+
+
+def inspect_yandex_tracking_excel(excel_path: str) -> Tuple[List[str], int]:
+    """Возвращает (отсортированные уникальные даты, кол-во строк) из Excel-таблицы треков Яндекса."""
+    wb = openpyxl.load_workbook(excel_path, read_only=True, data_only=True)
+    ws = wb.active
+    rows = ws.iter_rows(values_only=True)
+    header = next(rows, None)
+    idx_order, idx_date, _ = _detect_yandex_track_columns(header)
+
+    dates = set()
+    row_count = 0
+    for row in rows:
+        if not row or len(row) <= idx_order:
+            continue
+        order_val = str(row[idx_order] or "").strip()
+        if not order_val:
+            continue
+        row_count += 1
+        if len(row) > idx_date:
+            d = _normalize_excel_date(row[idx_date])
+            if d:
+                dates.add(d)
+    wb.close()
+
+    def _sort_key(d: str):
+        parts = d.split(".")
+        if len(parts) == 3 and all(p.isdigit() for p in parts):
+            return (0, int(parts[2]), int(parts[1]), int(parts[0]), d)
+        return (1, 0, 0, 0, d)
+
+    return sorted(dates, key=_sort_key), row_count
+
+
+def load_yandex_tracking_map(
+    excel_path: str,
+    date_filter: Optional[str] = None,
+) -> Dict[str, List[str]]:
+    """Загружает словарь {OUR_CODE: [TRACK1, ...]} из Excel-таблицы Яндекса."""
+    wb = openpyxl.load_workbook(excel_path, read_only=True, data_only=True)
+    ws = wb.active
+    rows = ws.iter_rows(values_only=True)
+    header = next(rows, None)
+    idx_order, idx_date, idx_track = _detect_yandex_track_columns(header)
+
+    target_date = (date_filter or "").strip()
+    track_map: Dict[str, List[str]] = {}
+    for row in rows:
+        if not row or len(row) <= idx_order:
+            continue
+        order_code = str(row[idx_order] or "").strip().upper()
+        if not order_code:
+            continue
+        if target_date:
+            row_date = _normalize_excel_date(row[idx_date]) if len(row) > idx_date else ""
+            if row_date != target_date:
+                continue
+        raw_track = row[idx_track] if len(row) > idx_track else None
+        tracks = _parse_yandex_track_cell(raw_track)
+        if not tracks:
+            continue
+        existing = track_map.setdefault(order_code, [])
+        for t in tracks:
+            if t not in existing:
+                existing.append(t)
+    wb.close()
+    return track_map
+
+
+def enrich_yandex_records_with_tracks(
+    records: List[ShipmentRecord],
+    track_map: Dict[str, List[str]],
+) -> Tuple[int, int, int]:
+    """Проставляет трек-номера Яндекса в customer_barcode. Возвращает (сопоставлено, без_трека, всего)."""
+    matched = 0
+    missing = 0
+    total = 0
+    for rec in records:
+        if rec.tk != "Яндекс":
+            continue
+        total += 1
+        key = (rec.our_code or "").strip().upper()
+        tracks = track_map.get(key)
+        if tracks:
+            rec.customer_barcode = ", ".join(tracks)
+            matched += 1
+        else:
+            missing += 1
+    return matched, missing, total
 
 
 def load_records_from_excel(excel_path: str) -> List[ShipmentRecord]:
@@ -192,6 +344,156 @@ def export_scan_log_to_excel(log_rows: List[dict], output_path: str) -> None:
     wb.save(output_path)
 
 
+_LEGACY_PREFIX_RE = re.compile(r"^\d+\s*-\s*")
+
+
+def _normalize_excel_date(val) -> str:
+    if val is None:
+        return ""
+    if isinstance(val, datetime.datetime):
+        return val.strftime("%d.%m.%Y")
+    if isinstance(val, datetime.date):
+        return val.strftime("%d.%m.%Y")
+    s = str(val).strip()
+    m = re.match(r"^(\d{4})-(\d{2})-(\d{2})", s)
+    if m:
+        return f"{m.group(3)}.{m.group(2)}.{m.group(1)}"
+    return s
+
+
+def _clean_yandex_track_token(token: str) -> str:
+    s = token.strip()
+    if not s or s in ("-", "—", "None", "null"):
+        return ""
+    s = _LEGACY_PREFIX_RE.sub("", s).strip()
+    if not s or s in ("-", "—"):
+        return ""
+    return s.upper()
+
+
+def _parse_yandex_track_cell(raw_val) -> List[str]:
+    if raw_val is None:
+        return []
+    raw_str = str(raw_val).strip()
+    if not raw_str:
+        return []
+    result: List[str] = []
+    seen = set()
+    for part in re.split(r"[,;\n]+", raw_str):
+        cleaned = _clean_yandex_track_token(part)
+        if cleaned and cleaned not in seen:
+            seen.add(cleaned)
+            result.append(cleaned)
+    return result
+
+
+def _detect_yandex_track_columns(header: Optional[tuple]) -> Tuple[int, int, int]:
+    """Определяет индексы колонок (номер заказа, дата отгрузки, трек-номер)."""
+    idx_order, idx_date, idx_track = 0, 1, 2
+    if not header:
+        return idx_order, idx_date, idx_track
+    for idx, cell in enumerate(header):
+        name = str(cell or "").strip().lower()
+        if not name:
+            continue
+        if "номер" in name and "шк" not in name and "трек" not in name:
+            idx_order = idx
+        elif "дата" in name:
+            idx_date = idx
+        elif "шк" in name or "трек" in name or "грузомест" in name:
+            idx_track = idx
+    return idx_order, idx_date, idx_track
+
+
+def inspect_yandex_tracking_excel(excel_path: str) -> Tuple[List[str], int]:
+    """Возвращает (отсортированные уникальные даты, кол-во строк) из Excel-таблицы треков Яндекса."""
+    wb = openpyxl.load_workbook(excel_path, read_only=True, data_only=True)
+    ws = wb.active
+    rows = ws.iter_rows(values_only=True)
+    header = next(rows, None)
+    idx_order, idx_date, _ = _detect_yandex_track_columns(header)
+
+    dates = set()
+    row_count = 0
+    for row in rows:
+        if not row or len(row) <= idx_order:
+            continue
+        order_val = str(row[idx_order] or "").strip()
+        if not order_val:
+            continue
+        row_count += 1
+        if len(row) > idx_date:
+            d = _normalize_excel_date(row[idx_date])
+            if d:
+                dates.add(d)
+    wb.close()
+
+    def _sort_key(d: str):
+        parts = d.split(".")
+        if len(parts) == 3 and all(p.isdigit() for p in parts):
+            return (0, int(parts[2]), int(parts[1]), int(parts[0]), d)
+        return (1, 0, 0, 0, d)
+
+    return sorted(dates, key=_sort_key), row_count
+
+
+def load_yandex_tracking_map(
+    excel_path: str,
+    date_filter: Optional[str] = None,
+) -> Dict[str, List[str]]:
+    """Загружает словарь {OUR_CODE: [TRACK1, ...]} из Excel-таблицы Яндекса."""
+    wb = openpyxl.load_workbook(excel_path, read_only=True, data_only=True)
+    ws = wb.active
+    rows = ws.iter_rows(values_only=True)
+    header = next(rows, None)
+    idx_order, idx_date, idx_track = _detect_yandex_track_columns(header)
+
+    target_date = (date_filter or "").strip()
+    track_map: Dict[str, List[str]] = {}
+    for row in rows:
+        if not row or len(row) <= idx_order:
+            continue
+        order_code = str(row[idx_order] or "").strip().upper()
+        if not order_code:
+            continue
+        if target_date:
+            row_date = _normalize_excel_date(row[idx_date]) if len(row) > idx_date else ""
+            if row_date != target_date:
+                continue
+        raw_track = row[idx_track] if len(row) > idx_track else None
+        tracks = _parse_yandex_track_cell(raw_track)
+        if not tracks:
+            continue
+        existing = track_map.setdefault(order_code, [])
+        for t in tracks:
+            if t not in existing:
+                existing.append(t)
+    wb.close()
+    return track_map
+
+
+def enrich_yandex_records_with_tracks(
+    records: List[ShipmentRecord],
+    track_map: Dict[str, List[str]],
+) -> Tuple[int, int, int]:
+    """Проставляет трек-номера Яндекса в customer_barcode. Возвращает (сопоставлено, без_трека, всего)."""
+    matched = 0
+    missing = 0
+    total = 0
+    for rec in records:
+        if rec.tk != "Яндекс":
+            continue
+        total += 1
+        key = (rec.our_code or "").strip().upper()
+        tracks = track_map.get(key)
+        if tracks:
+            rec.customer_barcode = ", ".join(tracks)
+            matched += 1
+        else:
+            missing += 1
+    return matched, missing, total
+
+
 def export_final_reconciliation(
     records: List[ShipmentRecord],
     scan_log: List[dict],
@@ -287,3 +589,153 @@ def export_final_reconciliation(
 
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
     wb.save(output_path)
+
+
+_LEGACY_PREFIX_RE = re.compile(r"^\d+\s*-\s*")
+
+
+def _normalize_excel_date(val) -> str:
+    if val is None:
+        return ""
+    if isinstance(val, datetime.datetime):
+        return val.strftime("%d.%m.%Y")
+    if isinstance(val, datetime.date):
+        return val.strftime("%d.%m.%Y")
+    s = str(val).strip()
+    m = re.match(r"^(\d{4})-(\d{2})-(\d{2})", s)
+    if m:
+        return f"{m.group(3)}.{m.group(2)}.{m.group(1)}"
+    return s
+
+
+def _clean_yandex_track_token(token: str) -> str:
+    s = token.strip()
+    if not s or s in ("-", "—", "None", "null"):
+        return ""
+    s = _LEGACY_PREFIX_RE.sub("", s).strip()
+    if not s or s in ("-", "—"):
+        return ""
+    return s.upper()
+
+
+def _parse_yandex_track_cell(raw_val) -> List[str]:
+    if raw_val is None:
+        return []
+    raw_str = str(raw_val).strip()
+    if not raw_str:
+        return []
+    result: List[str] = []
+    seen = set()
+    for part in re.split(r"[,;\n]+", raw_str):
+        cleaned = _clean_yandex_track_token(part)
+        if cleaned and cleaned not in seen:
+            seen.add(cleaned)
+            result.append(cleaned)
+    return result
+
+
+def _detect_yandex_track_columns(header: Optional[tuple]) -> Tuple[int, int, int]:
+    """Определяет индексы колонок (номер заказа, дата отгрузки, трек-номер)."""
+    idx_order, idx_date, idx_track = 0, 1, 2
+    if not header:
+        return idx_order, idx_date, idx_track
+    for idx, cell in enumerate(header):
+        name = str(cell or "").strip().lower()
+        if not name:
+            continue
+        if "номер" in name and "шк" not in name and "трек" not in name:
+            idx_order = idx
+        elif "дата" in name:
+            idx_date = idx
+        elif "шк" in name or "трек" in name or "грузомест" in name:
+            idx_track = idx
+    return idx_order, idx_date, idx_track
+
+
+def inspect_yandex_tracking_excel(excel_path: str) -> Tuple[List[str], int]:
+    """Возвращает (отсортированные уникальные даты, кол-во строк) из Excel-таблицы треков Яндекса."""
+    wb = openpyxl.load_workbook(excel_path, read_only=True, data_only=True)
+    ws = wb.active
+    rows = ws.iter_rows(values_only=True)
+    header = next(rows, None)
+    idx_order, idx_date, _ = _detect_yandex_track_columns(header)
+
+    dates = set()
+    row_count = 0
+    for row in rows:
+        if not row or len(row) <= idx_order:
+            continue
+        order_val = str(row[idx_order] or "").strip()
+        if not order_val:
+            continue
+        row_count += 1
+        if len(row) > idx_date:
+            d = _normalize_excel_date(row[idx_date])
+            if d:
+                dates.add(d)
+    wb.close()
+
+    def _sort_key(d: str):
+        parts = d.split(".")
+        if len(parts) == 3 and all(p.isdigit() for p in parts):
+            return (0, int(parts[2]), int(parts[1]), int(parts[0]), d)
+        return (1, 0, 0, 0, d)
+
+    return sorted(dates, key=_sort_key), row_count
+
+
+def load_yandex_tracking_map(
+    excel_path: str,
+    date_filter: Optional[str] = None,
+) -> Dict[str, List[str]]:
+    """Загружает словарь {OUR_CODE: [TRACK1, ...]} из Excel-таблицы Яндекса."""
+    wb = openpyxl.load_workbook(excel_path, read_only=True, data_only=True)
+    ws = wb.active
+    rows = ws.iter_rows(values_only=True)
+    header = next(rows, None)
+    idx_order, idx_date, idx_track = _detect_yandex_track_columns(header)
+
+    target_date = (date_filter or "").strip()
+    track_map: Dict[str, List[str]] = {}
+    for row in rows:
+        if not row or len(row) <= idx_order:
+            continue
+        order_code = str(row[idx_order] or "").strip().upper()
+        if not order_code:
+            continue
+        if target_date:
+            row_date = _normalize_excel_date(row[idx_date]) if len(row) > idx_date else ""
+            if row_date != target_date:
+                continue
+        raw_track = row[idx_track] if len(row) > idx_track else None
+        tracks = _parse_yandex_track_cell(raw_track)
+        if not tracks:
+            continue
+        existing = track_map.setdefault(order_code, [])
+        for t in tracks:
+            if t not in existing:
+                existing.append(t)
+    wb.close()
+    return track_map
+
+
+def enrich_yandex_records_with_tracks(
+    records: List[ShipmentRecord],
+    track_map: Dict[str, List[str]],
+) -> Tuple[int, int, int]:
+    """Проставляет трек-номера Яндекса в customer_barcode. Возвращает (сопоставлено, без_трека, всего)."""
+    matched = 0
+    missing = 0
+    total = 0
+    for rec in records:
+        if rec.tk != "Яндекс":
+            continue
+        total += 1
+        key = (rec.our_code or "").strip().upper()
+        tracks = track_map.get(key)
+        if tracks:
+            rec.customer_barcode = ", ".join(tracks)
+            matched += 1
+        else:
+            missing += 1
+    return matched, missing, total

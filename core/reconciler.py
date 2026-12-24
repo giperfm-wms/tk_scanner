@@ -28,6 +28,8 @@ def dalli_physical_codes(rec: ShipmentRecord) -> List[str]:
         base = rec.tk_code[:-2].upper()
         cnt = int(rec.places) if rec.places.isdigit() and int(rec.places) > 0 else 1
         return [f"{base}{i:02d}" for i in range(1, cnt + 1)]
+    if rec.tk == "Яндекс" and rec.customer_barcode and "," in rec.customer_barcode:
+        return [p.strip().upper() for p in rec.customer_barcode.split(",") if p.strip()]
     return []
 
 
@@ -100,7 +102,13 @@ class Reconciler:
             if rec.our_code:
                 self.index_our.setdefault(rec.our_code.upper(), []).append((idx, rec))
             if rec.customer_barcode:
-                self.index_cust.setdefault(rec.customer_barcode.upper(), []).append((idx, rec))
+                if "," in rec.customer_barcode:
+                    for part in rec.customer_barcode.split(","):
+                        p = part.strip().upper()
+                        if p:
+                            self.index_cust.setdefault(p, []).append((idx, rec))
+                else:
+                    self.index_cust.setdefault(rec.customer_barcode.upper(), []).append((idx, rec))
 
     def find_in_current(self, code: str, partial: bool) -> Optional[Tuple[int, ShipmentRecord, str]]:
         key = normalize_scan_code(code)
@@ -111,7 +119,9 @@ class Reconciler:
             hits = self.index_tk.get(key) or self.index_our.get(key) or self.index_cust.get(key)
             if hits:
                 idx, rec = hits[0]
-                return (idx, rec, "")
+                phys_codes = dalli_physical_codes(rec)
+                matched_phys = key if key in phys_codes else ""
+                return (idx, rec, matched_phys)
             for idx, rec in enumerate(self.records, start=1):
                 for phys in dalli_physical_codes(rec):
                     if key == phys:
@@ -119,12 +129,12 @@ class Reconciler:
             return None
 
         for idx, rec in enumerate(self.records, start=1):
-            fields = [rec.tk_code.upper(), rec.our_code.upper(), rec.customer_barcode.upper()]
-            if any(key in f for f in fields if f):
-                return (idx, rec, "")
             for phys in dalli_physical_codes(rec):
                 if key in phys:
                     return (idx, rec, phys)
+            fields = [rec.tk_code.upper(), rec.our_code.upper(), rec.customer_barcode.upper()]
+            if any(key in f for f in fields if f):
+                return (idx, rec, "")
         return None
 
     def process_scan(
@@ -348,20 +358,16 @@ class Reconciler:
         for idx, rec in enumerate(self.records, start=1):
             if date_filter and self.record_date(rec) != date_filter:
                 continue
-            is_dalli_multi = (
-                rec.tk == "Далли"
-                and rec.tk_code.endswith("__")
-                and rec.places.isdigit()
-                and int(rec.places) > 1
-            )
+            phys_codes = dalli_physical_codes(rec)
+            is_phys_multi = len(phys_codes) > 1
             is_yandex_multi = (
                 yandex_multiplace_by_repeat
                 and rec.tk == "Яндекс"
                 and rec.places.isdigit()
                 and int(rec.places) > 1
             )
-            if is_dalli_multi:
-                total_places = int(rec.places)
+            if is_phys_multi:
+                total_places = len(phys_codes)
                 scanned_cnt = len(dalli_scanned_places.get(idx, set()))
                 if scanned_cnt >= total_places:
                     status, tag = f"НАЙДЕНО ({scanned_cnt}/{total_places})", "found"
@@ -384,9 +390,14 @@ class Reconciler:
                 else:
                     status, tag = "НЕ НАЙДЕНО", "missing"
 
+            tk_col = (
+                f"{rec.tk_code} / {rec.customer_barcode}"
+                if (rec.tk == "Яндекс" and rec.customer_barcode)
+                else rec.tk_code
+            )
             values = (
                 found_times.get(idx, "-"),
-                rec.tk_code,
+                tk_col,
                 status,
                 rec.tk,
                 rec.our_code or "-",

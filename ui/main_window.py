@@ -5,9 +5,12 @@ from tkinter import filedialog, messagebox
 from typing import List, Optional
 
 from core.excel_io import (
+    enrich_yandex_records_with_tracks,
     export_final_reconciliation,
     export_scan_log_to_excel,
+    inspect_yandex_tracking_excel,
     load_records_from_excel,
+    load_yandex_tracking_map,
     save_records_to_excel,
 )
 from core.models import FileParseResult, ReconciliationSession, ShipmentRecord
@@ -23,6 +26,7 @@ from ui.sessions_sidebar import SessionsSidebar
 from ui.settings_dialog import SettingsDialog
 from ui.theme import AppTheme
 from ui.workspace_panel import WorkspacePanel
+from ui.yandex_tracks_dialog import YandexDateDialog
 
 
 class TkScannerWindow:
@@ -431,6 +435,7 @@ class TkScannerWindow:
         archive_path = self._save_archive_snapshot(all_records)
         sess = self.session_mgr.create_session_from_parse_results(results, dataset_excel_path=archive_path)
         self._activate_session(sess)
+        self._maybe_enrich_yandex_tracks(sess)
 
     def _append_pdfs_to_session(self, sid: Optional[str]) -> None:
         if not sid or sid not in self.session_mgr.sessions:
@@ -460,6 +465,61 @@ class TkScannerWindow:
 
         self.session_mgr.append_parse_results(sess, results, dataset_excel_path=archive_path)
         self._activate_session(sess)
+        self._maybe_enrich_yandex_tracks(sess)
+
+    def _maybe_enrich_yandex_tracks(self, sess: ReconciliationSession) -> None:
+        if sess.tk != "Яндекс" or not sess.records:
+            return
+        if not messagebox.askyesno(
+            "Трек-номера Яндекс",
+            "Сопоставить заказы (ALICESTORE) с трек-номерами Яндекс из Excel-таблицы?\n\n"
+            "После сопоставления можно сканировать трек-номера YD..., "
+            "а также по-прежнему LO-... и номер заказа.",
+        ):
+            return
+
+        xlsx_path = filedialog.askopenfilename(
+            title="Выберите Excel-файл с трек-номерами Яндекс",
+            filetypes=[("Excel файлы", "*.xlsx"), ("Все файлы", "*.*")],
+        )
+        if not xlsx_path:
+            return
+
+        try:
+            dates, total_rows = inspect_yandex_tracking_excel(xlsx_path)
+        except Exception as exc:
+            messagebox.showerror("Ошибка чтения Excel", str(exc))
+            return
+
+        rec_dates = sorted({(r.act_date or "").strip() for r in sess.records if (r.act_date or "").strip()})
+        default_date = rec_dates[0] if len(rec_dates) == 1 else None
+
+        dlg = YandexDateDialog(self.root, self.theme, dates, total_rows, default_date=default_date)
+        self.root.wait_window(dlg)
+        if not dlg.confirmed:
+            return
+
+        try:
+            track_map = load_yandex_tracking_map(xlsx_path, date_filter=dlg.selected_date)
+        except Exception as exc:
+            messagebox.showerror("Ошибка сопоставления", str(exc))
+            return
+
+        matched, missing, total = enrich_yandex_records_with_tracks(sess.records, track_map)
+        archive_path = self._save_archive_snapshot(sess.records)
+        if archive_path:
+            sess.dataset_excel_path = archive_path
+        self.session_mgr.save_session(sess)
+        self._activate_session(sess)
+
+        date_note = f" (дата: {dlg.selected_date})" if dlg.selected_date else " (все даты)"
+        messagebox.showinfo(
+            "Сопоставление завершено",
+            f"Таблица трек-номеров загружена{date_note}.\n\n"
+            f"Всего заказов Яндекс: {total}\n"
+            f"Сопоставлено с трек-номерами: {matched}\n"
+            f"Без трек-номера: {missing}",
+        )
 
     def _load_excel(self) -> None:
         path = filedialog.askopenfilename(
